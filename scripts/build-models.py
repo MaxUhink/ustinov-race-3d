@@ -75,6 +75,8 @@ def make_palette():
         'lamp_glow': make_mat('LampGlow', (1.0, 0.92, 0.70), roughness=0.15, emit=(1.0, 0.88, 0.58), emit_strength=2.4),
         'gold': make_mat('TrophyGold', (0.95, 0.74, 0.18), roughness=0.18, metallic=0.92, coat=0.5),
         'marble': make_mat('MarbleDark', (0.12, 0.13, 0.15), roughness=0.35, coat=0.4),
+        'banana_yellow': make_mat('BananaYellow', (0.98, 0.82, 0.05), roughness=0.42, coat=0.25),
+        'rocket_glow': make_mat('RocketGlow', (1.0, 0.45, 0.08), roughness=0.20, emit=(1.0, 0.45, 0.05), emit_strength=2.8),
     }
 
 
@@ -547,6 +549,60 @@ def build_trophy(M):
     return [apply_and_join(parts, 'Trophy')]
 
 
+def build_rocket(M):
+    # Forward = +X, centered around (0,0,0), length ~1.8 m
+    parts = [
+        add_cyl('nose', 0.24, 0.01, 0.56, segs=14, loc=(0.66, 0, 0), rot=(0, math.pi / 2, 0), mat=M['primary']),
+        add_cyl('body', 0.24, 0.24, 0.84, segs=14, loc=(-0.04, 0, 0), rot=(0, math.pi / 2, 0), mat=M['stripe']),
+        add_cyl('band', 0.248, 0.248, 0.16, segs=14, loc=(0.24, 0, 0), rot=(0, math.pi / 2, 0), mat=M['primary']),
+        add_cyl('noz', 0.15, 0.20, 0.22, segs=12, loc=(-0.56, 0, 0), rot=(0, math.pi / 2, 0), mat=M['trim']),
+        add_sphere('glow', (0.14, 0.12, 0.12), segs=10, rings=6, loc=(-0.70, 0, 0), mat=M['rocket_glow']),
+    ]
+    for i in range(4):
+        a = math.pi / 4 + i * math.pi / 2
+        fy, fz = math.cos(a) * 0.27, math.sin(a) * 0.27
+        parts.append(add_box(f'fin_{i}', (0.34, 0.04, 0.26), loc=(-0.38, fy, fz), rot=(a, -0.25, 0), mat=M['dark'], bevel=0.01, segs=1))
+    return [apply_and_join(parts, 'Rocket')]
+
+
+def build_banana(M):
+    # Grounded at z = 0, curved banana + 3 splayed peel petals + stem tip
+    parts = [
+        add_sphere('core1', (0.18, 0.18, 0.34), segs=12, rings=8, loc=(0.0, 0, 0.44), rot=(0, 0.18, 0), mat=M['banana_yellow']),
+        add_sphere('core2', (0.14, 0.14, 0.26), segs=12, rings=8, loc=(0.12, 0, 0.72), rot=(0, 0.48, 0), mat=M['banana_yellow']),
+        add_cyl('stem', 0.05, 0.03, 0.16, segs=8, loc=(0.24, 0, 0.90), rot=(0, 0.62, 0), mat=M['bark']),
+    ]
+    for i in range(3):
+        a = i * 2.0 * math.pi / 3.0 + 0.3
+        ca, sa = math.cos(a), math.sin(a)
+        parts.append(add_box(f'petal_{i}', (0.48, 0.22, 0.06), loc=(ca * 0.28, sa * 0.28, 0.14), rot=(0, 0.42, a), mat=M['banana_yellow'], bevel=0.025, segs=2))
+        parts.append(add_box(f'tip_{i}', (0.24, 0.18, 0.05), loc=(ca * 0.48, sa * 0.48, 0.05), rot=(0, -0.15, a), mat=M['banana_yellow'], bevel=0.02, segs=1))
+    return [apply_and_join(parts, 'Banana')]
+
+
+def build_arch(M):
+    # Twin beveled racing pillars at y = +1 / -1 + overhead gantry bar at z = 5.9 (scaled in Three.js)
+    def pillar(name, y):
+        pp = [
+            add_box(name + '_b', (0.72, 0.56, 0.40), loc=(0, y, 0.20), mat=M['trim'], bevel=0.04, segs=1),
+            add_box(name + '_m', (0.46, 0.38, 5.80), loc=(0, y, 3.10), mat=M['trim'], bevel=0.04, segs=1),
+            add_box(name + '_s1', (0.49, 0.40, 0.45), loc=(0, y, 1.80), mat=M['primary'], bevel=0.02, segs=1),
+            add_box(name + '_s2', (0.49, 0.40, 0.45), loc=(0, y, 2.50), mat=M['stripe'], bevel=0.02, segs=1),
+            add_box(name + '_s3', (0.49, 0.40, 0.45), loc=(0, y, 3.20), mat=M['primary'], bevel=0.02, segs=1),
+            add_box(name + '_cap', (0.56, 0.44, 0.34), loc=(0, y, 6.08), mat=M['primary'], bevel=0.04, segs=1),
+        ]
+        return apply_and_join(pp, name, origin=(0, y, 0))
+
+    p_l = pillar('Pillar_L', 1.0)
+    p_r = pillar('Pillar_R', -1.0)
+    gp = [
+        add_box('g_top', (0.56, 2.0, 0.46), loc=(0, 0, 5.92), mat=M['trim'], bevel=0.03, segs=1),
+        add_box('g_str', (0.58, 2.0, 0.14), loc=(0, 0, 5.92), mat=M['primary'], bevel=0.01, segs=1),
+    ]
+    gantry = apply_and_join(gp, 'Gantry', origin=(0, 0, 0))
+    return [p_l, p_r, gantry]
+
+
 def main():
     reset_scene()
     M = make_palette()
@@ -562,6 +618,9 @@ def main():
         ('tree_oak.glb', build_tree),
         ('lamp.glb', build_lamp),
         ('trophy.glb', build_trophy),
+        ('rocket.glb', build_rocket),
+        ('banana.glb', build_banana),
+        ('arch.glb', build_arch),
     ]
     lineup = []
     for idx, (fname, fn) in enumerate(builders):
@@ -571,7 +630,7 @@ def main():
         print(f'EXPORTED {fname}: {sz} bytes')
         col = idx % 4
         row = idx // 4
-        ox, oy = (col - 1.5) * 4.8, (1.0 - row) * 5.2
+        ox, oy = (col - 1.5) * 5.2, (1.5 - row) * 5.2
         for o in objs:
             o.location.x += ox
             o.location.y += oy
@@ -579,7 +638,7 @@ def main():
 
     # Save showcase .blend & render fast preview PNG
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
-    floor = add_box('StudioFloor', (28, 24, 0.2), loc=(0, 0, -0.1), mat=make_mat('Floor', (0.78, 0.84, 0.76), roughness=0.85), bevel=0, segs=0, smooth=False, edge_split=0)
+    floor = add_box('StudioFloor', (32, 28, 0.2), loc=(0, 0, -0.1), mat=make_mat('Floor', (0.78, 0.84, 0.76), roughness=0.85), bevel=0, segs=0, smooth=False, edge_split=0)
 
     world = bpy.data.worlds.new('Sky')
     bpy.context.scene.world = world
@@ -595,9 +654,9 @@ def main():
     link_obj(sun)
 
     cam_data = bpy.data.cameras.new('Cam')
-    cam_data.lens = 38
+    cam_data.lens = 35
     cam = bpy.data.objects.new('Cam', cam_data)
-    cam.location = (15.5, -16.5, 10.5)
+    cam.location = (18.0, -19.5, 12.5)
     direction = Vector((0.0, 0.0, 1.0)) - cam.location
     cam.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
     link_obj(cam)

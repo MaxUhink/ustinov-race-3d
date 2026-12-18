@@ -35,10 +35,67 @@ export function createAudio() {
     master.gain.setValueAtTime(0.9, t0 + 31 * B); master.gain.linearRampToValueAtTime(0.0001, t0 + 33 * B);
   }
   function stopMusic() { if (music) { try { music.gain.cancelScheduledValues(0); music.gain.value = 0; music.disconnect(); } catch {} music = null; } }
+
+  // Kontinuierlicher Fahr-Synth (Motor + Reifenquietschen beim Driften), nur aktiv im laufenden Rennen
+  let drv = null;
+  function ensureDrive() {
+    if (drv) return drv;
+    const c = get(); if (!c || c.state !== 'running') return null;
+    const o1 = c.createOscillator(), o2 = c.createOscillator(), filt = c.createBiquadFilter(), eg = c.createGain();
+    o1.type = 'sawtooth'; o2.type = 'triangle'; o1.frequency.value = 55; o2.frequency.value = 110;
+    filt.type = 'lowpass'; filt.frequency.value = 260; filt.Q.value = 2.2;
+    eg.gain.value = 0.0001;
+    o1.connect(filt); o2.connect(filt); filt.connect(eg).connect(c.destination);
+    o1.start(); o2.start();
+
+    const len = Math.max(1, Math.floor(c.sampleRate));
+    const buf = c.createBuffer(1, len, c.sampleRate), ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    const nsrc = c.createBufferSource(); nsrc.buffer = buf; nsrc.loop = true;
+    const df = c.createBiquadFilter(); df.type = 'bandpass'; df.frequency.value = 1250; df.Q.value = 4.5;
+    const dg = c.createGain(); dg.gain.value = 0.0001;
+    nsrc.connect(df).connect(dg).connect(c.destination);
+    nsrc.start();
+    drv = { c, o1, o2, filt, eg, dg };
+    return drv;
+  }
+  function stopDrive() {
+    if (!drv) return;
+    const t = drv.c.currentTime;
+    drv.eg.gain.setTargetAtTime(0.0001, t, 0.04);
+    drv.dg.gain.setTargetAtTime(0.0001, t, 0.04);
+  }
+  function updateDrive({ speed = 0, maxSpeed = 27, throttle = 0, boost = false, drift = false, slip = 0, surf = 0, active = false, kind = 'auto' } = {}) {
+    if (!active || muted) { stopDrive(); return; }
+    const d = ensureDrive(); if (!d) return;
+    const t = d.c.currentTime, u = Math.min(1.4, Math.abs(speed) / Math.max(1, maxSpeed));
+    const animal = kind === 'horse' || kind === 'squirrel' || kind === 'snail';
+    const lightEv = kind === 'scooter' || kind === 'bike';
+    if (animal) {
+      d.eg.gain.setTargetAtTime(0.0001, t, 0.05);
+    } else if (lightEv) {
+      const f = 95 + u * 155;
+      d.o1.frequency.setTargetAtTime(f, t, 0.06);
+      d.o2.frequency.setTargetAtTime(f * 2, t, 0.06);
+      d.filt.frequency.setTargetAtTime(280 + u * 500, t, 0.06);
+      d.eg.gain.setTargetAtTime(0.006 + u * 0.014, t, 0.05);
+    } else {
+      const base = kind === 'moto' ? 75 + u * 135 : 52 + u * 103 + (boost ? 18 : 0);
+      d.o1.frequency.setTargetAtTime(base, t, 0.05);
+      d.o2.frequency.setTargetAtTime(base * 2, t, 0.05);
+      d.filt.frequency.setTargetAtTime(220 + u * 850 + (boost ? 350 : 0), t, 0.06);
+      d.eg.gain.setTargetAtTime(0.015 + u * 0.035 + (throttle > 0 ? 0.012 : 0), t, 0.05);
+    }
+    const screech = surf < 2 && Math.abs(speed) > 5 && (drift || slip > 3.8);
+    d.dg.gain.setTargetAtTime(screech ? 0.052 : 0.0001, t, 0.04);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopDrive(); });
+
   return {
-    unlock, playMusic, stopMusic,
+    unlock, playMusic, stopMusic, updateDrive, stopDrive,
     get muted() { return muted; },
-    toggle() { muted = !muted; localStorage.setItem('ur-mute', muted ? '1' : '0'); return muted; },
+    toggle() { muted = !muted; localStorage.setItem('ur-mute', muted ? '1' : '0'); if (muted) stopDrive(); return muted; },
+    bump(strength = 5) { tone(Math.min(115, 70 + strength * 4), 0, 0.14, { type: 'triangle', vol: Math.min(0.26, 0.08 + strength * 0.02), to: 38 }); },
     countdown() { tone(440, 0, 0.22, { vol: 0.2 }); },                                           // 3 – 2 – 1
     go() { tone(880, 0, 0.7, { vol: 0.22 }); },                                                  // LOS!
     lap() { tone(660, 0, 0.12, { type: 'triangle', vol: 0.25 }); tone(990, 0.12, 0.2, { type: 'triangle', vol: 0.25 }); },   // Runde geschafft

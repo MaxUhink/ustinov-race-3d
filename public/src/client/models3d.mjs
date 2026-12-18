@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const GLB_CACHE = new Map(), GLB_REV = new Map();
-const GLB_KINDS = ['auto', 'sport', 'moto', 'scooter', 'bike', 'horse', 'squirrel', 'snail', 'tree_oak', 'lamp', 'trophy'];
+const GLB_KINDS = ['auto', 'sport', 'moto', 'scooter', 'bike', 'horse', 'squirrel', 'snail', 'tree_oak', 'lamp', 'trophy', 'rocket', 'banana', 'arch'];
 let preloadPromise = null;
 
 export const modelRev = kind => GLB_REV.get(kind) || 0;
@@ -21,21 +21,23 @@ export function preloadModels() {
   return preloadPromise;
 }
 
-// Prozedurale Tageslicht-Umgebungskarte (Himmel + Bodenreflexion) für realistischen Lack-, Glas- und Metallglanz
-export function makeSkyEnv(gl) {
+// Prozedurale Umgebungskarte (Tag, Sonnenuntergang, Nacht) für Lack-, Glas- und Metallglanz
+const ENV_COLORS = {
+  day: { stops: [[0.0, '#2a6ec2'], [0.35, '#7cc0f2'], [0.50, '#e8f3fb'], [0.56, '#849674'], [1.0, '#5a6650']], disc: 'rgba(255,250,232,0.95)', dy: 34 },
+  sunset: { stops: [[0.0, '#272c62'], [0.30, '#d96b45'], [0.50, '#ffd18a'], [0.56, '#544140'], [1.0, '#2d2226']], disc: 'rgba(255,220,145,0.95)', dy: 54 },
+  night: { stops: [[0.0, '#050a18'], [0.35, '#0f1d38'], [0.50, '#1c2d4a'], [0.56, '#0d121a'], [1.0, '#070a10']], disc: 'rgba(215,230,255,0.75)', dy: 28 },
+};
+export function makeSkyEnv(gl, theme = 'day') {
+  const cfg = ENV_COLORS[theme] || ENV_COLORS.day;
   const pmrem = new THREE.PMREMGenerator(gl);
   pmrem.compileEquirectangularShader();
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
   const g = cv.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 128);
-  gr.addColorStop(0.0, '#2a6ec2');
-  gr.addColorStop(0.35, '#7cc0f2');
-  gr.addColorStop(0.50, '#e8f3fb');
-  gr.addColorStop(0.56, '#849674');
-  gr.addColorStop(1.0, '#5a6650');
+  for (const [p, c] of cfg.stops) gr.addColorStop(p, c);
   g.fillStyle = gr; g.fillRect(0, 0, 256, 128);
-  const sun = g.createRadialGradient(64, 34, 2, 64, 34, 30);
-  sun.addColorStop(0, 'rgba(255,250,232,0.95)'); sun.addColorStop(1, 'rgba(255,250,232,0)');
-  g.fillStyle = sun; g.fillRect(20, 0, 90, 70);
+  const sun = g.createRadialGradient(64, cfg.dy, 2, 64, cfg.dy, 30);
+  sun.addColorStop(0, cfg.disc); sun.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = sun; g.fillRect(20, 0, 90, 90);
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   const envScene = new THREE.Scene();
   const geo = new THREE.SphereGeometry(10, 24, 16), matSky = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide });
@@ -110,7 +112,7 @@ const BUILD = {
   auto(g, c) {
     wheel(g, 1.3, 0.85, 0.38, 0.3, { front: true }); wheel(g, 1.3, -0.85, 0.38, 0.3, { front: true });
     wheel(g, -1.3, 0.85); wheel(g, -1.3, -0.85);
-    const ch = makeChassis(g), bm = makeBrakeMat(); g.userData.brakeMat = bm;
+    const ch = makeChassis(g), bm = makeBrakeMat(); BRAKE_MATS.set(g, bm);
     box(ch, c, [0, 0.65, 0], [4.2, 0.6, 1.8]);
     box(ch, '#22252a', [2.12, 0.42, 0], [0.1, 0.18, 1.72]);   // Front-Stoßfänger / Kühlergrill
     box(ch, '#16181c', [2.13, 0.62, 0], [0.06, 0.2, 0.85]);
@@ -127,7 +129,7 @@ const BUILD = {
   sport(g, c) {
     wheel(g, 1.35, 0.88, 0.36, 0.3, { front: true }); wheel(g, 1.35, -0.88, 0.36, 0.3, { front: true });
     wheel(g, -1.35, 0.9, 0.4, 0.42); wheel(g, -1.35, -0.9, 0.4, 0.42);
-    const ch = makeChassis(g), bm = makeBrakeMat(); g.userData.brakeMat = bm;
+    const ch = makeChassis(g), bm = makeBrakeMat(); BRAKE_MATS.set(g, bm);
     box(ch, c, [0, 0.52, 0], [4.4, 0.45, 1.9]);
     box(ch, c, [1.6, 0.72, 0], [1.2, 0.12, 1.6], [0, 0, -0.18]);
     box(ch, '#16181c', [1.25, 0.79, 0], [0.45, 0.06, 0.6]);   // Lufteinlass Motorhaube
@@ -212,6 +214,7 @@ const BUILD = {
 const FRONT_WHEELS = new Set(['Wheel_FL', 'Wheel_FR', 'Wheel_F']);
 const REAR_WHEELS = new Set(['Wheel_RL', 'Wheel_RR', 'Wheel_R']);
 const HORSE_LEGS = new Set(['Leg_FL', 'Leg_FR', 'Leg_RL', 'Leg_RR']);
+const BRAKE_MATS = new WeakMap();
 
 export function makeVehicle(kind, color) {
   const c = color || '#e53935';
@@ -220,7 +223,7 @@ export function makeVehicle(kind, color) {
     g.userData.isGlb = true;
     const src = GLB_CACHE.get(kind).clone(true);
     const brakeMat = makeBrakeMat();
-    g.userData.brakeMat = brakeMat;
+    BRAKE_MATS.set(g, brakeMat);
     const c1 = new THREE.Color(c), cDark = new THREE.Color(darker(c, 0.35)), cLight = new THREE.Color(lighter(c, 0.35));
     const cloned = new Map();
     const remapMat = mt => {
@@ -306,8 +309,9 @@ export function animateVehicle(g, kind, t, speed, opts = {}) {
       o.rotation.z += (targetPitch - o.rotation.z) * k;
     }
   }
-  if (g.userData.brakeMat) {
-    g.userData.brakeMat.emissive.set(braking ? '#ff1a1a' : '#550000');
-    g.userData.brakeMat.emissiveIntensity = braking ? 2.2 : 0.8;
+  const bm = BRAKE_MATS.get(g);
+  if (bm) {
+    bm.emissive.set(braking ? '#ff1a1a' : '#550000');
+    bm.emissiveIntensity = braking ? 2.2 : 0.8;
   }
 }
