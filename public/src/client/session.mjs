@@ -71,17 +71,25 @@ export class NetSession {
     if ((this.bumpT > 0 || this.collide || this.mode === 'soccer') && running && !this.me.finished && !immune && !frozen) this.bump();   // Autos sind fest (weich): sie prallen leicht voneinander ab
     // (Rammbock-Stöße kommen jetzt vom Server: Event 'push')
     if (running && !this.me.finished && !frozen) this.pushOthers(frameDt);
-    for (const c of r.cars.values()) {          // andere Autos: zum letzten bekannten Stand (+ Bewegung) hinziehen
+    for (const c of r.cars.values()) {          // andere Autos: zum letzten bekannten Stand (+ gedämpfte Bewegung) hinziehen
       if (c === this.me || c.tx === undefined) continue;
-      const age = Math.min((now - c.tAt) / 1000, 0.4), k = Math.min(1, frameDt * 10);
-      c.x += (c.tx + c.vx * age + (c.ox || 0) - c.x) * k; c.y += (c.ty + c.vy * age + (c.oy || 0) - c.y) * k;
+      const rawAge = Math.max(0, (now - c.tAt) / 1000);
+      const age = Math.min(rawAge, 0.16), damp = rawAge > 0.16 ? Math.exp(-(rawAge - 0.16) * 6) : 1;
+      const k = 1 - Math.exp(-frameDt * 12);
+      c.x += (c.tx + c.vx * age * damp + (c.ox || 0) - c.x) * k;
+      c.y += (c.ty + c.vy * age * damp + (c.oy || 0) - c.y) * k;
       let d = c.th - c.heading; d = Math.atan2(Math.sin(d), Math.cos(d)); c.heading += d * k;
       c.speed = Math.hypot(c.vx, c.vy);
+      if (c.brakeT > 0) c.brakeT -= frameDt;
+      c.braking = c.brakeT > 0;
+      const targetSteer = c.speed > 1 && frameDt > 0 ? Math.max(-1, Math.min(1, d / (frameDt * 3.5))) : 0;
+      c.steer = (c.steer || 0) + (targetSteer - (c.steer || 0)) * k;
       c.spin = (c.flags & 1) ? (c.spin || 0) + 14 * frameDt : 0;
     }
     this.sendAcc += frameDt;
-    if (this.sendAcc >= 1 / 15) {
-      this.sendAcc = 0; const m = this.me;
+    const m = this.me, moving = Math.hypot(m.vx, m.vy) > 0.15 || this.tp;
+    if (this.sendAcc >= (moving ? 1 / 15 : 1 / 3)) {
+      this.sendAcc = 0;
       if (running && !frozen) this.send({ t: 'p', x: +m.x.toFixed(2), y: +m.y.toFixed(2), h: +m.heading.toFixed(3), vx: +m.vx.toFixed(2), vy: +m.vy.toFixed(2), tp: this.tp ? 1 : undefined });
       this.tp = false;
     }
@@ -95,6 +103,9 @@ export class NetSession {
       let c = r.cars.get(a[0]);
       if (!c) { const p = this.info.get(a[0]) || { name: '?', color: '#999' }; c = createCar(a[0], { x: a[1], y: a[2], heading: a[3] }); c.name = p.name; c.color = p.color; c.kind = p.kind; r.cars.set(a[0], c); }
       const was = c.flags | 0; c.tx = a[1]; c.ty = a[2]; c.th = a[3]; c.vx = a[4]; c.vy = a[5]; c.flags = a[6] | 0; c.tAt = performance.now();
+      const sp = Math.hypot(c.vx, c.vy);
+      if (c._lastSp > 4 && sp < c._lastSp - 0.6) c.brakeT = 0.25;
+      c._lastSp = sp;
       if ((c.flags & 1) && !(was & 1)) c.stunAt = c.tAt; if ((c.flags & 64) && !(was & 64)) c.airAt = c.tAt;
       if (Math.hypot(c.tx - c.x, c.ty - c.y) > 25) { c.x = c.tx; c.y = c.ty; c.heading = c.th; }
     }

@@ -67,7 +67,7 @@
   </div>
 </div>
 <div id="podium" class="panel hidden"></div>
-<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/addons/" } }</script>
 <script type="module">
 import { showPodium, fmtTime } from './src/client/podium.mjs';
 import { createNet } from './src/client/net.mjs';
@@ -80,7 +80,9 @@ import { courseConfig } from './src/shared/config.mjs';
 import { placeBoxes } from './src/shared/items.mjs';
 import { createRenderer } from './src/client/render.mjs';
 import { createRenderer3D, webglOK } from './src/client/render3d.mjs';
+import { preloadModels } from './src/client/models3d.mjs';
 const USE3D = webglOK();
+if (USE3D) preloadModels();
 import { buildArena } from './src/shared/arena.mjs';
 const audio = createAudio();
 const $ = id => document.getElementById(id);
@@ -102,7 +104,11 @@ net = createNet(m => {
     case 'tolobby': pod?.stop(); pod = null; audio.stopMusic(); hideTv(); break;
     case 'error': $('err').textContent = m.msg; break;
   }
-}, st => { if (st === 'open' && $('pw').value && sessionStorage.getItem('ur-hostpw')) login(); if (st === 'failed') $('loginErr').textContent = 'Server nicht erreichbar.'; });
+}, st => {
+  if (st === 'waking') $('loginErr').textContent = 'Server wacht auf (kostenloser Server, ca. 30–60 s) …';
+  if (st === 'open') { if ($('loginErr').textContent.startsWith('Server wacht')) $('loginErr').textContent = ''; if ($('pw').value && sessionStorage.getItem('ur-hostpw')) login(); }
+  if (st === 'failed') $('loginErr').textContent = 'Server nicht erreichbar.';
+});
 $('loginBtn').onclick = login; $('pw').onkeydown = e => { if (e.key === 'Enter') login(); };
 function draw() {
   const m = lobby, inLobby = m.phase === 'lobby', soccer = m.settings.mode === 'soccer', teams = soccer || (m.settings.mode === 'race' && (!!m.settings.teamRace || !!m.settings.relay)), TK = (m.teams || []).map(t => t.k), TC = Object.fromEntries((m.teams || []).map(t => [t.k, t]));

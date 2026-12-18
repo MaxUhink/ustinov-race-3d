@@ -9,6 +9,7 @@ import { zoom } from './zoom.mjs';
 import { TEAM_NAME, TEAM_COLOR } from '../shared/teams.mjs';
 import { createRenderer as create2D } from './render.mjs';
 import { createRenderer3D, webglOK } from './render3d.mjs';
+import { preloadModels } from './models3d.mjs';
 const USE3D = webglOK();
 // 3D für Strecken, Stadion und Übungsplatz. Ohne WebGL alles in 2D.
 let lost3d = false;
@@ -34,6 +35,7 @@ const state = { world: null, course: null, source: '', renderer: null, drawMini:
 
 async function boot() {
   const status = t => { $('center').style.fontSize = '28px'; $('center').textContent = t; $('center')._t = t; };
+  if (USE3D) preloadModels();
   status('Lade Karte …');
   const { map, source, note } = await loadMap(status);
   $('center').style.fontSize = ''; setText($('center'), '');
@@ -425,6 +427,9 @@ function startOnline() {
     }
   }, st => {
     $('conn').classList.toggle('hidden', st !== 'reconnecting');
+    if (st === 'waking') {
+      $('joinErr').textContent = 'Server wacht auf (kostenloser Server, ca. 30–60 s) …';
+    }
     if (st === 'open') { $('joinBtn').disabled = false; $('joinBtn').textContent = 'Los geht’s!'; if (joined || pendingJoin) sendJoin(); if (!pendingJoin) $('joinErr').textContent = ''; }
     if (st === 'failed') {
       $('joinBtn').disabled = false; $('joinBtn').textContent = 'Erneut versuchen';

@@ -77,6 +77,9 @@ export function stepCar(car, input, dt, world) {
   let fx = Math.cos(car.heading), fy = Math.sin(car.heading);
   let vf = car.vx * fx + car.vy * fy, vl = -car.vx * fy + car.vy * fx;
 
+  car.braking = !!(input.brake > 0 && vf > 0.8);
+  car.accelVisual = input.throttle > 0 ? 1 : (car.braking ? -1 : 0);
+
   if (input.throttle > 0) {
     if (vf < -0.5) vf += P.brake * dt;
     else if (vf < maxv) vf += P.accel * sp * (boost ? 2.6 : 1) * (car.recT > 0 ? 2.2 : 1) * Math.max(mul, 1) * input.throttle * (1 - Math.max(vf, 0) / maxv) * dt;
