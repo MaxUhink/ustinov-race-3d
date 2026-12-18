@@ -1,5 +1,7 @@
 // Spiel-Sitzungen: LocalSession (Einzelspieler, ?solo) und NetSession (Mehrspieler) mit derselben Schnittstelle für main.mjs.
 import { Race } from '../shared/sim.mjs';
+import { BotDriver, BOT_PROFILES, BOT_MAX, separateCars } from '../shared/bot.mjs';
+import { distPointSeg } from '../shared/geometry.mjs';
 
 // Hüpf-Animation bei Treffer/Sprung: liefert { f: 0..1 (Fortschritt), big, jump } oder null. Gilt für das eigene Auto (stunT/airT) und für andere (Flags vom Server).
 export function hopOf(c) {
@@ -14,14 +16,200 @@ export function hopOf(c) {
 const kick = me => { const f = 6; me.vx += Math.cos(me.heading) * f; me.vy += Math.sin(me.heading) * f; };
 
 export class LocalSession {
-  constructor(world, course, localId = 'local') {
-    this.localId = localId; this.race = new Race(world, course); this.race.addCar(localId);
+  constructor(world, course, localId = 'local', opts = {}) {
+    this.localId = localId; this.course = course; this.race = new Race(world, course);
     this.acc = 0; this.DT = 1 / 60;
+    const botCount = Math.max(0, Math.min(BOT_MAX, opts.bots | 0));
+    this.bots = [];
+    this.info = new Map();
+    for (let i = 0; i < botCount; i++) {
+      const prof = BOT_PROFILES[i % BOT_PROFILES.length];
+      const id = 'bot' + i;
+      const car = this.race.addCar(id, i);
+      Object.assign(car, { name: prof.name, color: prof.color, kind: prof.kind, isBot: true, item: null, ramT: 0, flags: 0 });
+      this.bots.push({ id, car, driver: new BotDriver(course, prof, i), prof });
+      this.info.set(id, { id, name: prof.name, color: prof.color, kind: prof.kind });
+    }
+    const meCar = this.race.addCar(localId, botCount);
+    const meProf = opts.me || {};
+    Object.assign(meCar, { name: meProf.name || 'Du', color: meProf.color || '#1e88e5', kind: meProf.kind || 'auto', item: null, ramT: 0, flags: 0 });
+    this.info.set(localId, { id: localId, name: meCar.name, color: meCar.color, kind: meCar.kind });
+    this.onFx = null;
+    if (botCount > 0) {
+      this.boxes = placeBoxes(course, world, opts.items || 'mittel');
+      this.takenAt = new Map(); this.taken = new Set(); this.soon = new Set();
+      this.bnObjs = []; this.bananas = []; this.rkObjs = []; this.rockets = [];
+      this.item = null; this.useLock = 0; this.openB = []; this.openSet = new Set();
+      this.ramCd = new Map(); this.uid = 1;
+      this.total = botCount + 1; this.rank = botCount + 1; this.order = [];
+    }
   }
   get me() { return this.race.cars.get(this.localId); }
+  _standings() {
+    const gs = this.race.course.gates, cars = [...this.race.cars.values()];
+    return cars.sort((a, b) => {
+      if (a.finished && b.finished) return a.finished.place - b.finished.place;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      const ga = gs[a.next], gb = gs[b.next];
+      const ka = (a.lap * gs.length + (a.next === 0 ? gs.length : a.next)) * 1000 - Math.hypot(a.x - ga.x, a.y - ga.y) / 10;
+      const kb = (b.lap * gs.length + (b.next === 0 ? gs.length : b.next)) * 1000 - Math.hypot(b.x - gb.x, b.y - gb.y) / 10;
+      return kb - ka;
+    });
+  }
+  _pickups(c, order) {
+    if (c.finished) return;
+    const t = this.race.time;
+    for (const b of this.boxes) {
+      if ((this.takenAt.get(b.id) ?? 0) > t) continue;
+      if (b.type === 'catchup') continue;
+      if (c.isBot && b.type === 'eclipse') continue;
+      if (c.item && c.item === b.type) continue;
+      if (Math.hypot(b.x - c.x, b.y - c.y) < ITEM.boxRadius) {
+        this.takenAt.set(b.id, t + (b.type === 'eclipse' ? ITEM.eclipseRespawn : ITEM.respawn));
+        let item = b.type;
+        if (item === 'random') {
+          const act = order.filter(q => !q.finished), idx = act.indexOf(c);
+          item = rollRandom(act.length > 1 && idx >= 0 ? idx / (act.length - 1) : 0.5);
+        }
+        const old = c.item; c.item = item;
+        if (c === this.me) {
+          this.item = item;
+          this.onFx?.({ t: 'ev', k: 'pick', item, surprise: b.type === 'random' || undefined, replaced: old || undefined });
+        }
+        break;
+      }
+    }
+  }
+  _useItem(car, order) {
+    const type = car?.item;
+    if (!type || car.finished || this.race.phase !== 'running') return;
+    const t = this.race.time;
+    if (type === 'boost') { car.boostT = ITEM.boostTime; kick(car); if (car === this.me) this.onFx?.({ t: 'fx', k: 'boost', d: ITEM.boostTime }); }
+    else if (type === 'star') { car.starT = ITEM.starTime; if (car === this.me) this.onFx?.({ t: 'fx', k: 'star', d: ITEM.starTime }); }
+    else if (type === 'ram') { car.ramT = ITEM.ramTime; if (car === this.me) this.onFx?.({ t: 'fx', k: 'ram', d: ITEM.ramTime }); }
+    else if (type === 'banana') {
+      this.bnObjs.push({ id: this.uid++, x: car.x - Math.cos(car.heading) * 3.4, y: car.y - Math.sin(car.heading) * 3.4, owner: car.id, born: t });
+      if (this.bnObjs.length > 40) this.bnObjs.shift();
+    } else if (type === 'eclipse') {
+      if (car === this.me) this.onFx?.({ t: 'fx', k: 'eclipse', d: ITEM.eclipseTime, demo: true });
+    } else if (type === 'rocket' || type === 'hunt') {
+      let target = null;
+      for (let j = order.indexOf(car) - 1; j >= 0; j--) if (!order[j].finished) { target = order[j]; break; }
+      if (!target) { if (car === this.me) this.onFx?.({ t: 'ev', k: 'notarget' }); return; }
+      this.rkObjs.push({ id: this.uid++, x: car.x + Math.cos(car.heading) * 3, y: car.y + Math.sin(car.heading) * 3, h: car.heading, owner: car.id, target: target.id, born: t });
+    }
+    car.item = null;
+    if (car === this.me) this.item = null;
+  }
+  useItem() {
+    if (!this.item || performance.now() < (this.useLock || 0) || this.race.phase !== 'running') return;
+    this.useLock = performance.now() + 350;
+    this._useItem(this.me, this._standings());
+  }
   update(frameDt, input) {
     this.acc = Math.min(this.acc + frameDt, 0.25);
-    while (this.acc >= this.DT) { this.race.setInput(this.localId, input); this.race.step(this.DT); this.acc -= this.DT; }
+    if (!this.bots.length) {
+      while (this.acc >= this.DT) { this.race.setInput(this.localId, input); this.race.step(this.DT); this.acc -= this.DT; }
+      return;
+    }
+    while (this.acc >= this.DT) {
+      const dt = this.DT, running = this.race.phase === 'running', t = this.race.time;
+      const order = this._standings();
+      this.order = order.map(c => ({ id: c.id, fin: !!c.finished }));
+      this.rank = order.indexOf(this.me) + 1;
+      this.total = order.length;
+      for (const c of order) { c.bal = 1; if (c.ramT > 0) c.ramT = Math.max(0, c.ramT - dt); }
+      if (running && t > 15) {
+        const act = order.filter(c => !c.finished), n = act.length;
+        if (n >= 2) {
+          const slow = Math.min(3, Math.floor(n / 2)), fast = Math.min(Math.max(1, Math.round(n * 0.2)), n - slow);
+          act.forEach((c, i) => { if (i < slow) c.bal = 0.9; else if (i >= n - fast) c.bal = 1.3; });
+        }
+      }
+      if (running) {
+        this.race.setInput(this.localId, input);
+        for (const b of this.bots) {
+          const inp = b.driver.steer(b.car, dt, order, this.boxes, this.taken, !!b.car.item);
+          if (b.driver.needRespawn) { b.driver.needRespawn = false; this.race.respawn(b.id); }
+          this.race.setInput(b.id, inp);
+        }
+      }
+      this.race.step(dt);
+      if (this.me.touched !== undefined) this.me.touched = undefined;
+      if (running) {
+        const tNow = this.race.time;
+        this.taken = new Set([...this.takenAt].filter(([, until]) => until > tNow).map(([id]) => id));
+        this.soon = new Set([...this.takenAt].filter(([, until]) => until > tNow && until - tNow <= ITEM.preview).map(([id]) => id));
+        separateCars([...this.race.cars.values()], {
+          collide: true, time: tNow, ramCooldowns: this.ramCd,
+          onRam: (att, vic) => {
+            if (att === this.me) this.onFx?.({ t: 'ev', k: 'ramHit', who: vic.name });
+            else if (vic === this.me) this.onFx?.({ t: 'ev', k: 'rammed', by: att.name });
+          }
+        });
+        for (const c of order) this._pickups(c, order);
+        for (const b of this.bots) {
+          const idx = order.indexOf(b.car), rank = idx + 1;
+          let hasAhead = false;
+          for (let j = idx - 1; j >= 0; j--) if (!order[j].finished) { hasAhead = true; break; }
+          if (b.driver.decideItem(b.car.item, b.car, rank, order.length, dt, hasAhead)) this._useItem(b.car, order);
+        }
+        for (let i = this.bnObjs.length - 1; i >= 0; i--) {
+          const b = this.bnObjs[i];
+          if (tNow - b.born > ITEM.bananaLife) { this.bnObjs.splice(i, 1); continue; }
+          for (const q of order) {
+            if (q.finished || (q.id === b.owner && tNow - b.born < ITEM.bananaArm)) continue;
+            const ax = q.bsx ?? q.x, ay = q.bsy ?? q.y;
+            if (distPointSeg(b.x, b.y, ax, ay, q.x, q.y, null) > ITEM.bananaRadius) continue;
+            this.bnObjs.splice(i, 1);
+            if (q.starT > 0 || q.stunT > 0) break;
+            q.stunT = q.stunD = ITEM.bananaSpin; q.stunK = 'banana';
+            const ownerName = this.race.cars.get(b.owner)?.name || '?';
+            if (q === this.me) this.onFx?.({ t: 'fx', k: 'stun', d: ITEM.bananaSpin, by: q.id === b.owner ? 'deine eigene Banane' : ownerName, banana: true, kind: 'banana' });
+            else if (b.owner === this.localId) this.onFx?.({ t: 'ev', k: 'hit', who: q.name, banana: true });
+            break;
+          }
+        }
+        for (const q of order) { q.bsx = q.x; q.bsy = q.y; }
+        this.bananas = this.bnObjs.map(b => [b.x, b.y]);
+        for (let i = this.rkObjs.length - 1; i >= 0; i--) {
+          const r = this.rkObjs[i], tc = this.race.cars.get(r.target);
+          if (!tc || tc.finished || tNow - r.born > ITEM.rocketLife) { this.rkObjs.splice(i, 1); continue; }
+          const dx = tc.x - r.x, dy = tc.y - r.y, d = Math.hypot(dx, dy);
+          if (d < ITEM.hitRadius) {
+            if (tc.starT > 0) {
+              if (tc === this.me) this.onFx?.({ t: 'ev', k: 'blocked' });
+              else if (r.owner === this.localId) this.onFx?.({ t: 'ev', k: 'blockedBy', who: tc.name });
+            } else if (!(tc.stunT > 0)) {
+              tc.stunT = tc.stunD = ITEM.stunTime; tc.stunK = 'rocket';
+              const ownerName = this.race.cars.get(r.owner)?.name || '?';
+              if (tc === this.me) this.onFx?.({ t: 'fx', k: 'stun', d: ITEM.stunTime, by: ownerName, kind: 'rocket' });
+              else if (r.owner === this.localId) this.onFx?.({ t: 'ev', k: 'hit', who: tc.name });
+            }
+            this.rkObjs.splice(i, 1); continue;
+          }
+          r.h = Math.atan2(dy, dx); const st = Math.min(d, ITEM.rocketSpeed * dt); r.x += dx / d * st; r.y += dy / d * st;
+        }
+        this.rockets = this.rkObjs.map(r => [r.x, r.y, r.h]);
+      }
+      for (const c of this.race.cars.values()) {
+        c.flags = (c.stunT > 0 ? 1 : 0) | (c.boostT > 0 ? 2 : 0) | (c.finished ? 4 : 0) | (c.ramT > 0 ? 8 : 0) | (c.starT > 0 ? 16 : 0) | (c.stunT > 0 && c.stunK === 'rocket' ? 32 : 0);
+      }
+      this.item = this.me.item || null;
+      this.acc -= dt;
+    }
+  }
+  results() {
+    const r2 = v => Math.round(v * 100) / 100;
+    const list = this._standings().map((c, i) => ({
+      id: c.id, name: c.name || (c === this.me ? 'Du' : c.id), color: c.color || '#1e88e5', kind: c.kind || 'auto',
+      place: i + 1, finished: !!c.finished, time: c.finished ? r2(c.finished.time) : null,
+      best: c.best == null ? null : r2(c.best), lap: c.lap, isBot: c.isBot || undefined
+    }));
+    const withBest = list.filter(e => e.best !== null).sort((a, b) => a.best - b.best);
+    const fastest = withBest.length ? { id: withBest[0].id, name: withBest[0].name, color: withBest[0].color, time: withBest[0].best } : null;
+    return { t: 'results', laps: this.race.laps, course: this.course?.id || 'lang', list, fastest, total: [], raceCount: 0 };
   }
   respawn() { this.race.respawn(this.localId); }
 }

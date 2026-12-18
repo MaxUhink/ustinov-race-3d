@@ -29,7 +29,8 @@
     </div>
     <div id="raceSet"><div class="row"><div><h2>Strecke</h2><select id="course"></select></div><div><h2>Runden</h2><input id="laps" type="number" min="1" max="20" value="3"></div></div>
     <div class="row"><div><h2>Hindernisse</h2><select id="obst"><option value="wenig">wenig</option><option value="mittel">mittel</option><option value="viel">viel</option></select></div>
-      <div><h2>Items auf der Strecke</h2><select id="itm"><option value="wenig">wenig (50 %)</option><option value="mittel">mittel</option><option value="viel">viel (150 %)</option></select></div></div>
+      <div><h2>Items auf der Strecke</h2><select id="itm"><option value="wenig">wenig (50 %)</option><option value="mittel">mittel</option><option value="viel">viel (150 %)</option></select></div>
+      <div><h2>KI-Gegner</h2><select id="bots"><option value="0" selected>Keine KI</option><option value="3">+ 3 KI-Gegner</option><option value="5">+ 5 KI-Gegner</option><option value="7">+ 7 KI-Gegner</option></select></div></div>
     <label class="chk"><input type="checkbox" id="teamRace"> 🔴🔵 Team-Rennen (Rot gegen Blau): jede Person im Ziel 1 Punkt, die ersten 3 je 2 Punkte</label>
     <label class="chk"><input type="checkbox" id="relay"> 🏃 Staffel: mehrere Teams, jede Person fährt einen Teil der Strecke und übergibt am Checkpoint</label>
     <div id="teamRaceSet" class="hidden"><div class="row"><div><h2>Teams</h2><select id="teamMode2"><option value="zufall">zufällig einteilen</option><option value="wahl">Kinder wählen selbst</option><option value="lehrer">Lehrkraft teilt ein</option></select></div>
@@ -137,7 +138,7 @@ function draw() {
   $('totBox').classList.toggle('hidden', !tot.length); $('totN').textContent = m.raceCount || 0;
   $('totList').innerHTML = '<table class="board"><tr><th>#</th><th>Fahrer</th><th>Punkte</th><th>Siege</th><th>Rennen</th></tr>' + tot.map((t, i) => `<tr><td>${i + 1}.</td><td><span class="dot" style="display:inline-block;background:${t.color};vertical-align:middle"></span> ${KINDS[t.kind]?.icon || ''} ${esc(t.name)}</td><td><b>${t.points}</b></td><td>${t.wins}</td><td>${t.races}</td></tr>`).join('') + '</table>';
   if (document.activeElement !== $('grid')) $('grid').checked = !!m.settings.grid;
-  if (inLobby) { $('spd').value = String(m.settings.speed || 100); $('coll').value = m.settings.collide === false ? '0' : '1'; $('tod').value = m.settings.timeOfDay || 'day'; $('wth').value = m.settings.weather || 'clear'; $('obst').value = m.settings.obstacles || 'mittel'; $('itm').value = m.settings.items || 'mittel'; }
+  if (inLobby) { $('spd').value = String(m.settings.speed || 100); $('coll').value = m.settings.collide === false ? '0' : '1'; $('tod').value = m.settings.timeOfDay || 'day'; $('wth').value = m.settings.weather || 'clear'; $('obst').value = m.settings.obstacles || 'mittel'; $('itm').value = m.settings.items || 'mittel'; $('bots').value = String(m.settings.bots || 0); }
   const says = m.players.filter(p => p.say);
   $('sayBox').classList.toggle('hidden', !says.length); $('sayPend').textContent = says.filter(p => !p.sayOk).length;
   $('sayList').innerHTML = says.map(p => `<li><span class="dot" style="background:${p.color}"></span><b>${esc(p.name)}:</b><span class="txt">„${esc(p.say)}“</span>${p.sayOk ? '<span class="okd">✓ frei</span>' : `<span class="pend">wartet</span><button class="btn small" data-sok="${p.id}">✓</button>`}<button class="btn small red" data-sdel="${p.id}" title="Löschen">✕</button></li>`).join('');
@@ -149,11 +150,12 @@ function draw() {
   $('endBtn').classList.toggle('red', !fin); $('endBtn').classList.toggle('grey', fin);
   if (inLobby && document.activeElement !== $('laps')) { $('course').value = m.settings.course; $('laps').value = m.settings.laps; }
   $('startBtn').disabled = !m.players.length;
-  $('startInfo').textContent = m.players.length ? `${m.players.length} Fahrer bereit.` : 'Noch niemand in der Lobby.';
+  const botTxt = m.settings.mode === 'race' && !m.settings.relay && m.settings.bots > 0 ? ` + ${m.settings.bots} KI-Gegner` : '';
+  $('startInfo').textContent = m.players.length ? `${m.players.length} Fahrer${botTxt} bereit.` : 'Noch niemand in der Lobby.';
 }
-const sendSetup = () => net.send({ t: 'setup', course: $('course').value, laps: +$('laps').value, grid: $('grid').checked, obstacles: $('obst').value, items: $('itm').value, speed: +$('spd').value, collide: $('coll').value === '1', timeOfDay: $('tod').value, weather: $('wth').value,
+const sendSetup = () => net.send({ t: 'setup', course: $('course').value, laps: +$('laps').value, grid: $('grid').checked, obstacles: $('obst').value, items: $('itm').value, bots: +$('bots').value, speed: +$('spd').value, collide: $('coll').value === '1', timeOfDay: $('tod').value, weather: $('wth').value,
   mode: $('mode').value, teamRace: $('teamRace').checked, relay: $('relay').checked, relaySize: $('relaySize').value, teamMode: $('mode').value === 'soccer' ? $('teamMode').value : $('teamMode2').value, endType: $('endType').value, endValue: +$('endValue').value });
-for (const id of ['spd', 'coll', 'tod', 'wth', 'mode', 'teamMode', 'teamMode2', 'teamRace', 'relay', 'relaySize', 'endType', 'endValue']) $(id).onchange = sendSetup;
+for (const id of ['spd', 'coll', 'tod', 'wth', 'bots', 'mode', 'teamMode', 'teamMode2', 'teamRace', 'relay', 'relaySize', 'endType', 'endValue']) $(id).onchange = sendSetup;
 $('teamRace').onchange = () => { if ($('teamRace').checked) $('relay').checked = false; sendSetup(); };      // Team-Rennen und Staffel schließen sich aus
 $('relay').onchange = () => { if ($('relay').checked) $('teamRace').checked = false; sendSetup(); };
 $('shuffle').onclick = $('shuffle2').onclick = () => net.send({ t: 'shuffle' });

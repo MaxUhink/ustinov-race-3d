@@ -261,6 +261,11 @@ function tickGame(dt) {
   const s = state.session, race = s.race, car = s.me, course = state.course;
   const done = !!car.finished;       // im Ziel: Fahrzeug bleibt stehen, Anzeige wechselt auf die Tafelansicht
   document.body.classList.toggle('done', done);
+  if (solo && done && s.bots?.length && !s._podiumShown) {
+    s._podiumShown = true; audio.stopDrive(); audio.playMusic();
+    state.podium = showPodium($('podium'), s.results(), s.localId, '<button id="soloAgain" class="btn">🔄 Nochmal fahren</button><a href="./" class="btn grey" style="display:block;text-align:center;text-decoration:none;margin-top:8px">🏠 Zur Lobby</a>', () => audio.reveal());
+    document.getElementById('soloAgain')?.addEventListener('click', () => location.reload());
+  }
   let inp = state.readInput();
   if (inp.aim && !done) {              // Maus-/Finger-Steuerung: Zielpunkt auf dem Bildschirm -> Lenkung und Gas
     const w = state.renderer.screenToWorld(inp.aim.x, inp.aim.y), sc = state.renderer.worldToScreen(car.x, car.y);
@@ -290,7 +295,7 @@ function tickGame(dt) {
     relayLine + (s.limit != null && !car.finished ? `<div class="bal down">⏱️ Rennende in ${s.limit} s</div>` : '') +
     (s.hunt ? (s.hunt === s.localId ? '<div class="bal down">⚠️ Du bist weit vorn – alle jagen dich!</div>' : '<div class="bal up">🎯 Weit enteilt! Jede Box gibt jetzt eine Spitzen-Rakete</div>') : '') +
     (car.bal > 1 ? '<div class="bal up">🐇 Aufholjagd +30 %</div>' : car.bal < 1 ? '<div class="bal down">🐢 Führungs-Bremse −10 %</div>' : ''));
-  setText($('center'), race.phase === 'countdown' ? String(Math.ceil(race.countdown)) : (race.time < 0.9 ? 'LOS!' : (car.finished ? (solo ? `🏁 Im Ziel – ${fmt(car.finished.time)}! Für eine neue Fahrt die Seite neu laden.` : (rl ? `🏁 Team ${TEAM_NAME[rl.k]} im Ziel – Platz ${car.finished.place}!` : `🏁 Im Ziel – Platz ${car.finished.place}! Die anderen fahren noch …`)) : '')));
+  setText($('center'), race.phase === 'countdown' ? String(Math.ceil(race.countdown)) : (race.time < 0.9 ? 'LOS!' : (car.finished ? (s._podiumShown ? '' : solo ? `🏁 Im Ziel – ${fmt(car.finished.time)}! Für eine neue Fahrt die Seite neu laden.` : (rl ? `🏁 Team ${TEAM_NAME[rl.k]} im Ziel – Platz ${car.finished.place}!` : `🏁 Im Ziel – Platz ${car.finished.place}! Die anderen fahren noch …`)) : '')));
 }
 
 function arenaHud(s, car) {
@@ -307,12 +312,22 @@ function arenaHud(s, car) {
 }
 // ---------------- Einzelspieler (?solo) ----------------
 function startSolo() {
-  const course = courseById(new URLSearchParams(location.search).get('course') || 'lang');   // z. B. ?solo&course=kurven
+  const qs = new URLSearchParams(location.search);
+  const courseId = qs.get('course') || 'lang';
+  const course = courseById(courseId); course.id ||= courseId;   // z. B. ?solo&course=kurven
+  const qlaps = parseInt(qs.get('laps'), 10); if (qlaps >= 1 && qlaps <= 20) course.laps = qlaps;
+  const rawBots = qs.get('bots');
+  const botCount = rawBots === null ? 5 : Math.max(0, Math.min(7, parseInt(rawBots, 10) || 0));
   for (const w of course.warnings) console.warn('Kurs-Warnung:', w);
-  setupGame(course); state.renderer.setTheme?.(new URLSearchParams(location.search).get('time') || 'day');
-  state.renderer.setWeather?.(new URLSearchParams(location.search).get('weather') || 'clear');
-  document.body.classList.remove('done'); document.body.classList.add('ingame', 'solo');   // Einzelspieler: keine Items
-  state.session = new LocalSession(state.world, course); Object.assign(snd, { cd: null, ph: null, lap: 0, fin: false, hits: 0 });
+  setupGame(course); state.renderer.setTheme?.(qs.get('time') || 'day');
+  state.renderer.setWeather?.(qs.get('weather') || 'clear');
+  document.body.classList.remove('done'); document.body.classList.add('ingame', 'solo');
+  document.body.classList.toggle('no-items', botCount === 0);
+  state.session = new LocalSession(state.world, course, 'local', {
+    bots: botCount,
+    me: { name: localStorage.getItem('ur-name') || 'Du', color: localStorage.getItem('ur-color') || '#1e88e5', kind: localStorage.getItem('ur-kind') || 'auto' }
+  });
+  state.session.onFx = onFx; lastItem = null; Object.assign(snd, { cd: null, ph: null, lap: 0, fin: false, hits: 0 });
   window.__game = { world: state.world, course, session: state.session };
   startLoop();
 }
