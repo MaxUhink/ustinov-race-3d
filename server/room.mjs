@@ -10,7 +10,7 @@ import { buildCourse } from '../public/src/shared/course.mjs';
 import { buildArena, dummyPose } from '../public/src/shared/arena.mjs';
 import { Soccer, TEAM_COLOR, TEAM_NAME, TEAM_KEYS } from './soccer.mjs';
 import { Relay, relayAutoSize, relayTeamCount, RELAY_SIZES } from './relay.mjs';
-const MODES = ['race', 'soccer', 'practice'], TEAM_MODES = ['zufall', 'wahl', 'lehrer'], TIMES = ['day', 'sunset', 'night'];
+const MODES = ['race', 'soccer', 'practice'], TEAM_MODES = ['zufall', 'wahl', 'lehrer'], TIMES = ['day', 'sunset', 'night'], WEATHERS = ['clear', 'rain'];
 import { ITEM, ITEMS, placeBoxes, DENSITY, rollRandom, catchupCount } from '../public/src/shared/items.mjs';
 const LEVELS = Object.keys(DENSITY);    // wenig | mittel | viel
 
@@ -41,7 +41,7 @@ export class Room {
     this.courses = new Map();
     this.players = new Map();      // id -> {id, token, name, color, conn, connected, car, lastT}
     this.hosts = new Set();        // Verbindungen der Lehrkraft
-    this.settings = { course: 'lang', laps: 3, grid: false, obstacles: 'mittel', items: 'mittel', mode: 'race', teamMode: 'zufall', teamRace: false, endType: 'zeit', endValue: 3, speed: 100, collide: true, relay: false, relaySize: 'auto', timeOfDay: 'day' };
+    this.settings = { course: 'lang', laps: 3, grid: false, obstacles: 'mittel', items: 'mittel', mode: 'race', teamMode: 'zufall', teamRace: false, endType: 'zeit', endValue: 3, speed: 100, collide: true, relay: false, relaySize: 'auto', timeOfDay: 'day', weather: 'clear' };
     this.soccer = new Soccer(this); this.relay = new Relay(this); this.relayOn = false; this.dummies = []; this.swaps = new Map();   // grid: Startaufstellung nach dem letzten Rennen (Führende hinten)
     this.totals = new Map(); this.teamTotals = { r: 0, b: 0 }; this.teamRaces = 0; this.raceTeams = false;       // Gesamtwertung: token -> {name, color, kind, points, races, wins}
     this.lastOrder = [];           // Tokens in der Reihenfolge des letzten Rennens
@@ -212,6 +212,7 @@ export class Room {
       if (SPEED_LEVELS.includes(Math.round(Number(m.speed)))) this.settings.speed = Math.round(Number(m.speed));
       if (typeof m.collide === 'boolean') this.settings.collide = m.collide;
       if (TIMES.includes(m.timeOfDay)) this.settings.timeOfDay = m.timeOfDay;
+      if (WEATHERS.includes(m.weather)) this.settings.weather = m.weather;
       if (TEAM_MODES.includes(m.teamMode) && m.teamMode !== this.settings.teamMode) {
         this.settings.teamMode = m.teamMode;
         if (m.teamMode === 'zufall') this.autoTeams(true); else if (m.teamMode === 'wahl') for (const p of this.players.values()) p.team = null;
@@ -291,7 +292,7 @@ export class Room {
       this.dummies.push({ id: -(i + 1), name: `Übungsauto ${i + 1}`, color: '#9e9e9e', kind: 'auto', car, dummy: true, connected: true, stunUntil: 0, boostUntil: 0, ramUntil: 0 });
     }
     this.phase = 'countdown';
-    const msg = { t: 'start', no: this.raceNo, mode, course: mode === 'race' ? this.settings.course : mode, obstacles: this.settings.obstacles, items: this.settings.items, laps: this.settings.laps, countdown: COUNTDOWN, sig: this.sig, speed: this.settings.speed, collide: this.settings.collide, timeOfDay: this.settings.timeOfDay,
+    const msg = { t: 'start', no: this.raceNo, mode, course: mode === 'race' ? this.settings.course : mode, obstacles: this.settings.obstacles, items: this.settings.items, laps: this.settings.laps, countdown: COUNTDOWN, sig: this.sig, speed: this.settings.speed, collide: this.settings.collide, timeOfDay: this.settings.timeOfDay, weather: this.settings.weather,
       players: [...order, ...this.dummies].map(p => this.pubInfo(p)) };
     this.broadcast(msg); this.broadcastLobby();
     this.log(`Rennen ${this.raceNo}: ${order.length} Fahrer, Strecke ${this.settings.course}, ${this.settings.laps} Runden`);

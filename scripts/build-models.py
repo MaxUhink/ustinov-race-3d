@@ -603,6 +603,66 @@ def build_arch(M):
     return [p_l, p_r, gantry]
 
 
+def build_ped_kid(M):
+    # Stylized school child, grounded at z = 0, height ~1.38 m
+    parts = [
+        # Legs & shoes
+        add_box('leg_l', (0.16, 0.16, 0.44), loc=(0, 0.11, 0.28), mat=M['rider'], bevel=0.03, segs=1),
+        add_box('leg_r', (0.16, 0.16, 0.44), loc=(0, -0.11, 0.28), mat=M['rider'], bevel=0.03, segs=1),
+        add_box('sh_l', (0.24, 0.17, 0.09), loc=(0.04, 0.11, 0.045), mat=M['trim'], bevel=0.02, segs=1),
+        add_box('sh_r', (0.24, 0.17, 0.09), loc=(0.04, -0.11, 0.045), mat=M['trim'], bevel=0.02, segs=1),
+        # Torso & arms
+        add_box('torso', (0.30, 0.44, 0.46), loc=(0, 0, 0.72), mat=M['primary'], bevel=0.06, segs=2),
+        add_box('arm_l', (0.13, 0.12, 0.38), loc=(0.02, 0.29, 0.72), rot=(0.15, 0, 0), mat=M['primary'], bevel=0.03, segs=1),
+        add_box('arm_r', (0.13, 0.12, 0.38), loc=(0.02, -0.29, 0.72), rot=(-0.15, 0, 0), mat=M['primary'], bevel=0.03, segs=1),
+        # Backpack
+        add_box('pack', (0.18, 0.34, 0.38), loc=(-0.22, 0, 0.74), mat=M['light'], bevel=0.04, segs=2),
+        # Head, eyes, cap
+        add_sphere('head', (0.22, 0.22, 0.22), segs=14, rings=10, loc=(0, 0, 1.16), mat=M['skin']),
+        add_sphere('eye_l', (0.035, 0.035, 0.04), segs=8, rings=6, loc=(0.20, 0.08, 1.18), mat=M['eye']),
+        add_sphere('eye_r', (0.035, 0.035, 0.04), segs=8, rings=6, loc=(0.20, -0.08, 1.18), mat=M['eye']),
+        add_sphere('cap', (0.23, 0.23, 0.15), segs=12, rings=8, loc=(-0.02, 0, 1.28), mat=M['dark']),
+        add_box('visor', (0.18, 0.26, 0.04), loc=(0.16, 0, 1.26), rot=(0, 0.12, 0), mat=M['dark'], bevel=0.01, segs=1),
+    ]
+    return [apply_and_join(parts, 'PedKid')]
+
+
+def build_ped_senior(M):
+    # Stylized senior pedestrian with coat, white hair, and cane; grounded at z = 0, height ~1.68 m
+    parts = [
+        add_box('leg_l', (0.16, 0.16, 0.56), loc=(0, 0.12, 0.32), mat=M['trim'], bevel=0.03, segs=1),
+        add_box('leg_r', (0.16, 0.16, 0.56), loc=(0, -0.12, 0.32), mat=M['trim'], bevel=0.03, segs=1),
+        add_box('sh_l', (0.24, 0.17, 0.09), loc=(0.04, 0.12, 0.045), mat=M['trim'], bevel=0.02, segs=1),
+        add_box('sh_r', (0.24, 0.17, 0.09), loc=(0.04, -0.12, 0.045), mat=M['trim'], bevel=0.02, segs=1),
+        add_box('coat', (0.34, 0.48, 0.72), loc=(0, 0, 0.86), mat=M['primary'], bevel=0.06, segs=2),
+        add_box('arm_l', (0.13, 0.12, 0.44), loc=(0.0, 0.31, 0.92), mat=M['primary'], bevel=0.03, segs=1),
+        add_box('arm_r', (0.13, 0.12, 0.44), loc=(0.08, -0.31, 0.90), rot=(0, -0.32, 0), mat=M['primary'], bevel=0.03, segs=1),
+        add_sphere('head', (0.22, 0.22, 0.23), segs=14, rings=10, loc=(0, 0, 1.44), mat=M['skin']),
+        add_sphere('hair', (0.23, 0.23, 0.14), segs=12, rings=8, loc=(-0.03, 0, 1.56), mat=M['stripe']),
+        add_sphere('eye_l', (0.035, 0.035, 0.04), segs=8, rings=6, loc=(0.20, 0.08, 1.46), mat=M['eye']),
+        add_sphere('eye_r', (0.035, 0.035, 0.04), segs=8, rings=6, loc=(0.20, -0.08, 1.46), mat=M['eye']),
+        # Walking cane
+        add_cyl('cane', 0.035, 0.03, 0.88, segs=8, loc=(0.22, -0.34, 0.44), rot=(0, 0.10, 0), mat=M['bark']),
+        add_box('cane_h', (0.16, 0.06, 0.06), loc=(0.20, -0.34, 0.88), mat=M['bark'], bevel=0.02, segs=1),
+    ]
+    return [apply_and_join(parts, 'PedSenior')]
+
+
+def build_item_box(M):
+    # Centered at (0,0,0), outer size 2.2 x 2.2 x 2.2 m: chrome frame + glowing tinted Core
+    frame_parts = []
+    t = 0.14
+    L = 2.16
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            frame_parts.append(add_box(f'vz_{sx}_{sy}', (t, t, L), loc=(sx * 1.02, sy * 1.02, 0), mat=M['chrome'], bevel=0.02, segs=1))
+            frame_parts.append(add_box(f'vx_{sx}_{sy}', (L, t, t), loc=(0, sx * 1.02, sy * 1.02), mat=M['chrome'], bevel=0.02, segs=1))
+            frame_parts.append(add_box(f'vy_{sx}_{sy}', (t, L, t), loc=(sx * 1.02, 0, sy * 1.02), mat=M['chrome'], bevel=0.02, segs=1))
+    frame = apply_and_join(frame_parts, 'Frame')
+    core = apply_and_join([add_box('c', (1.88, 1.88, 1.88), loc=(0, 0, 0), mat=M['primary'], bevel=0.08, segs=2)], 'Core')
+    return [frame, core]
+
+
 def main():
     reset_scene()
     M = make_palette()
@@ -621,6 +681,9 @@ def main():
         ('rocket.glb', build_rocket),
         ('banana.glb', build_banana),
         ('arch.glb', build_arch),
+        ('ped_kid.glb', build_ped_kid),
+        ('ped_senior.glb', build_ped_senior),
+        ('item_box.glb', build_item_box),
     ]
     lineup = []
     for idx, (fname, fn) in enumerate(builders):
@@ -628,9 +691,9 @@ def main():
         path = export_glb(objs, fname)
         sz = os.path.getsize(path)
         print(f'EXPORTED {fname}: {sz} bytes')
-        col = idx % 4
-        row = idx // 4
-        ox, oy = (col - 1.5) * 5.2, (1.5 - row) * 5.2
+        col = idx % 5
+        row = idx // 5
+        ox, oy = (col - 2.0) * 5.0, (1.5 - row) * 5.2
         for o in objs:
             o.location.x += ox
             o.location.y += oy
@@ -638,7 +701,7 @@ def main():
 
     # Save showcase .blend & render fast preview PNG
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
-    floor = add_box('StudioFloor', (32, 28, 0.2), loc=(0, 0, -0.1), mat=make_mat('Floor', (0.78, 0.84, 0.76), roughness=0.85), bevel=0, segs=0, smooth=False, edge_split=0)
+    floor = add_box('StudioFloor', (36, 28, 0.2), loc=(0, 0, -0.1), mat=make_mat('Floor', (0.78, 0.84, 0.76), roughness=0.85), bevel=0, segs=0, smooth=False, edge_split=0)
 
     world = bpy.data.worlds.new('Sky')
     bpy.context.scene.world = world
@@ -654,9 +717,9 @@ def main():
     link_obj(sun)
 
     cam_data = bpy.data.cameras.new('Cam')
-    cam_data.lens = 35
+    cam_data.lens = 34
     cam = bpy.data.objects.new('Cam', cam_data)
-    cam.location = (18.0, -19.5, 12.5)
+    cam.location = (20.0, -21.0, 13.5)
     direction = Vector((0.0, 0.0, 1.0)) - cam.location
     cam.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
     link_obj(cam)

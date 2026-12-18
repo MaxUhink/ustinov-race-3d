@@ -1,0 +1,13 @@
+# Hält den kostenlosen Render-Server während der Schulzeiten (Mo–Fr) wach,
+# damit er beim Stundenbeginn keinen ~1-minütigen Kaltstart hat (~180 Std./Monat von 750 Gratis-Stunden).
+name: Render Schulzeit Keep-Alive
+on:
+  schedule:
+    - cron: '*/14 6-14 * * 1-5'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Health-Endpoint anpingen
+        run: curl -fsS --max-time 60 https://ustinov-rennen-3d.onrender.com/healthz

@@ -31,16 +31,19 @@ const cacheControlFor = p => {
 };
 
 const server = http.createServer((req, res) => {
-  let p; try { p = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end(); }
+  let reqUrl, p;
+  try { reqUrl = new URL(req.url, 'http://x'); p = decodeURIComponent(reqUrl.pathname); } catch { res.writeHead(400); return res.end(); }
   if (p === '/healthz') { res.writeHead(200, { 'Access-Control-Allow-Origin': '*' }); return res.end('ok'); }
   if (p === '/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
     return res.end(JSON.stringify({ ok: true, phase: room.phase, players: room.players.size, mode: room.settings.mode }));
   }
-  if (p === '/qr.svg') {                     // QR-Code zur Spieleradresse (für Tafel und Lobby)
+  if (p === '/qr.svg') {                     // QR-Code zur Spieleradresse (für Tafel und Lobby, optional ?url= für CDN)
     const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').replace(/[^\w.:-]/g, '');
     const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0] === 'https' ? 'https' : 'http';
-    QRCode.toString(`${proto}://${host}/`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+    const custom = reqUrl.searchParams.get('url');
+    const target = custom && /^https?:\/\/[^\s"'<>]{3,200}$/.test(custom) ? custom : `${proto}://${host}/`;
+    QRCode.toString(target, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
       .then(svg => { res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-cache', 'Access-Control-Allow-Origin': '*' }); res.end(svg); })
       .catch(() => { res.writeHead(500); res.end(); });
     return;

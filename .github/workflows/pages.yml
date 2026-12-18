@@ -1,0 +1,31 @@
+# Baut und veröffentlicht das statische Frontend (public/) kostenlos über GitHub Pages (CDN).
+# Einmalig im Repo aktivieren: Settings → Pages → Source: "GitHub Actions".
+name: GitHub Pages CDN
+on:
+  push:
+    branches: [main]
+    paths: ['public/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render-WebSocket-URL in cdn-config.js setzen
+        run: echo "window.SERVER_URL = 'https://ustinov-rennen-3d.onrender.com';" > public/cdn-config.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deployment
+        uses: actions/deploy-pages@v4

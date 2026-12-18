@@ -1,8 +1,11 @@
 // WebSocket-Verbindung mit automatischem Wiederverbinden. Nachrichten sind JSON-Objekte {t: ...}.
-export function serverUrl() {
+export function serverOrigin() {
   const q = new URLSearchParams(location.search).get('server');
   const base = q || (window.SERVER_URL || '') || location.origin;
-  return base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws';
+  return base.replace(/\/+$/, '');
+}
+export function serverUrl() {
+  return serverOrigin().replace(/^http/, 'ws') + '/ws';
 }
 export function createNet(onMsg, onStatus) {
   let ws = null, closed = false, tries = 0, timer = null, wakeTimer = null, everOpen = false;

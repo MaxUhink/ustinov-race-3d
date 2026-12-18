@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const GLB_CACHE = new Map(), GLB_REV = new Map();
-const GLB_KINDS = ['auto', 'sport', 'moto', 'scooter', 'bike', 'horse', 'squirrel', 'snail', 'tree_oak', 'lamp', 'trophy', 'rocket', 'banana', 'arch'];
+const GLB_KINDS = ['auto', 'sport', 'moto', 'scooter', 'bike', 'horse', 'squirrel', 'snail', 'tree_oak', 'lamp', 'trophy', 'rocket', 'banana', 'arch', 'ped_kid', 'ped_senior', 'item_box'];
 let preloadPromise = null;
 
 export const modelRev = kind => GLB_REV.get(kind) || 0;

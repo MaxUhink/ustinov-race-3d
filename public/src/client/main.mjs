@@ -201,6 +201,7 @@ function startSandbox() {
   const course = arenaById('practice'); setupGame(course);
   const s = state.session = new PracticeSession(state.world, course, { color: localStorage.getItem('ur-color') || '#e53935', kind: localStorage.getItem('ur-kind') || 'auto', name: localStorage.getItem('ur-name') || '' });
   state.renderer.setTheme?.(state.timeOfDay || 'day');
+  state.renderer.setWeather?.(state.weather || 'clear');
   s.onFx = onFx; state.sandbox = true; lastItem = null;
   $('lobby').classList.add('hidden'); document.body.classList.remove('done', 'soccer'); document.body.classList.add('ingame', 'arena', 'sandbox'); $('sbBack').classList.remove('hidden');
   window.__game = { world: state.world, course, session: s }; startLoop();
@@ -309,6 +310,7 @@ function startSolo() {
   const course = courseById(new URLSearchParams(location.search).get('course') || 'lang');   // z. B. ?solo&course=kurven
   for (const w of course.warnings) console.warn('Kurs-Warnung:', w);
   setupGame(course); state.renderer.setTheme?.(new URLSearchParams(location.search).get('time') || 'day');
+  state.renderer.setWeather?.(new URLSearchParams(location.search).get('weather') || 'clear');
   document.body.classList.remove('done'); document.body.classList.add('ingame', 'solo');   // Einzelspieler: keine Items
   state.session = new LocalSession(state.world, course); Object.assign(snd, { cd: null, ph: null, lap: 0, fin: false, hits: 0 });
   window.__game = { world: state.world, course, session: state.session };
@@ -414,7 +416,7 @@ function startOnline() {
       case 'welcome':
         state.myId = m.id; colors = m.colors; courses = m.courses; joined = true; pendingJoin = false; clearTimeout(joinTimer); $('joinErr').textContent = ''; if (!colors.includes(myColor)) myColor = colors[0];
         drawSwatches(); $('nameIn2').value = $('nameIn').value; showLobby(); break;
-      case 'lobby': lobbyMsg = m; state.timeOfDay = m.settings?.timeOfDay || 'day'; drawLobby(); warm(m.settings); break;
+      case 'lobby': lobbyMsg = m; state.timeOfDay = m.settings?.timeOfDay || 'day'; state.weather = m.settings?.weather || 'clear'; drawLobby(); warm(m.settings); break;
       case 'start': onStart(m); break;
       case 's': state.session?.onState(m); break;
       case 'reset': state.session?.reset(m.x, m.y, m.h); break;
@@ -464,7 +466,7 @@ function startOnline() {
     let course; try { course = mode === 'race' ? courseById(m.course, m.obstacles || 'mittel') : arenaById(mode); } catch (e) { return fail('Strecke konnte nicht gebaut werden: ' + e.message); }
     course.itemLevel = m.items || 'mittel';
     if (m.sig !== `${course.gates.length}:${Math.round(course.route.length)}:${course.barriers.length}:${placeBoxes(course, course.world, course.itemLevel).length}`) return fail('Die Kartendaten dieses Geräts passen nicht zum Server. Bitte Seite neu laden (Karte: ' + state.source + ').');
-    setupGame(course); state.renderer.setTheme?.(m.timeOfDay || 'day'); lobby.classList.add('hidden'); state.readInput.reset?.();
+    setupGame(course); state.renderer.setTheme?.(m.timeOfDay || 'day'); state.renderer.setWeather?.(m.weather || 'clear'); lobby.classList.add('hidden'); state.readInput.reset?.();
     stopSandbox(false);
     state.session = new NetSession(state.world, course, state.myId, m.players, m.countdown, m.laps, o => net.send(o), mode, { speed: m.speed, collide: m.collide });
     document.body.classList.toggle('soccer', mode === 'soccer'); document.body.classList.toggle('arena', mode !== 'race');

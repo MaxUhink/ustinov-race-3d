@@ -332,7 +332,8 @@ function buildStatic(world) {
   const vergeM = verge.mesh(texMat('verge'), true, 4), walkM = walk.mesh(texMat('walk'), true, 2), curbM = curb.mesh(new THREE.MeshStandardMaterial({ color: '#b8b4ac', roughness: 0.88 }), true);
   vergeM.receiveShadow = walkM.receiveShadow = curbM.receiveShadow = true;
   grp.add(vergeM, path.mesh(flatMat('#c2b6a2', 1), true), walkM, curbM);
-  for (const [, bk] of asph) { const am = bk.mesh(texMat('asphalt'), true, 7); am.receiveShadow = true; grp.add(am); }
+  const asphMats = [];
+  for (const [, bk] of asph) { const mt = texMat('asphalt'); asphMats.push(mt); const am = bk.mesh(mt, true, 7); am.receiveShadow = true; grp.add(am); }
   grp.add(lines.mesh(flatMat('#f4f4f4', 4), true));
 
   // Häuser: Wände hochgezogen, Wohnhäuser mit Satteldach, sonst Flachdach. Ein Mesh mit Vertex-Farben.
@@ -419,7 +420,7 @@ function buildStatic(world) {
     crowns.computeBoundingSphere(); treeGrp.add(crowns); if (trunks) { trunks.computeBoundingSphere(); treeGrp.add(trunks); }
   }
 
-  const st = { grp, treeGrp, center: [cx, cz], size };
+  const st = { grp, treeGrp, asphMats, center: [cx, cz], size };
   STATIC.set(world.map, st);
   return st;
 }
@@ -562,7 +563,7 @@ export function createRenderer3D(canvas, world, course) {
   const gl = getGL(canvas), st = world.arena ? buildArenaStatic(world) : buildStatic(world);
   const scene = new THREE.Scene();
   GL._skyEnvs ||= {};
-  let themeName = 'day', curTheme = THEMES.day;
+  let themeName = 'day', curTheme = THEMES.day, weatherName = 'clear';
   scene.environment = GL._skyEnvs.day ||= makeSkyEnv(gl, 'day');
   scene.environmentIntensity = curTheme.envI;
   const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ map: makeSkyTex('day'), side: THREE.BackSide, depthWrite: false, fog: false }));
@@ -848,19 +849,48 @@ export function createRenderer3D(canvas, world, course) {
     const s = textSprite(`${PLACE_ICON[m.typ] || '📍'} ${m.name.length > 26 ? m.name.slice(0, 25) + '…' : m.name}`, { size: 40, h: 0.9, bg: 'rgba(255,255,255,.85)', color: '#222' });
     s.position.set(m.x, 4.5, m.y); s.userData.mark = true; scene.add(s); markSprites.push(s);
   }
-  // Schulkinder (Figuren-Pool)
-  const KC = ['#e53935', '#1e88e5', '#fdd835', '#43a047'].map(c => new THREE.MeshLambertMaterial({ color: c })), skin = new THREE.MeshLambertMaterial({ color: '#f2c9a0' });
+  // Schulkinder & Senioren (Blender .glb oder prozeduraler Fallback)
+  const KCOLS = ['#e53935', '#1e88e5', '#fdd835', '#43a047'], SCOLS = ['#8d99ae', '#7d6e63'];
+  const KC = KCOLS.map(c => new THREE.MeshLambertMaterial({ color: c })), skin = new THREE.MeshLambertMaterial({ color: '#f2c9a0' });
   const kidPool = [], bodyGeo = new THREE.CylinderGeometry(0.28, 0.32, 0.9, 8), headGeo = new THREE.SphereGeometry(0.24, 10, 8);
   const warnRingGeo = new THREE.RingGeometry(1.1, 1.55, 24), warnRingMat = new THREE.MeshBasicMaterial({ color: '#ff1744', transparent: true, opacity: 0.85, depthWrite: false });
   const addRing = g => { const r = new THREE.Mesh(warnRingGeo, warnRingMat); r.rotation.x = -Math.PI / 2; r.position.y = 0.06; g.add(r); g.scale.setScalar(1.45); };   // Fußgänger größer + signalroter Ring am Boden
-  const kidFig = i => { const g = new THREE.Group(); const b = new THREE.Mesh(bodyGeo, KC[i % 4]); b.position.y = 0.55; const h = new THREE.Mesh(headGeo, skin); h.position.y = 1.25; g.add(b, h); addRing(g); g.castShadow = true; scene.add(g); return g; };
-  const SC = ['#8d99ae', '#7d6e63'].map(c => new THREE.MeshLambertMaterial({ color: c })), hair = new THREE.MeshLambertMaterial({ color: '#f0f0f0' }), cane = new THREE.MeshLambertMaterial({ color: '#5d4037' });
+  const tintPed = (mdl, hex) => {
+    const c1 = new THREE.Color(hex), cDk = c1.clone().multiplyScalar(0.65), cLt = c1.clone().lerp(new THREE.Color('#ffffff'), 0.35);
+    const cloned = new Map();
+    mdl.traverse(o => {
+      if (!o.isMesh) return; o.castShadow = true;
+      const remap = mt => {
+        if (!mt) return mt; const nm = mt.name || '';
+        if (nm.startsWith('Paint_Primary') || nm.startsWith('Paint_Dark') || nm.startsWith('Paint_Light')) {
+          if (!cloned.has(mt)) { const m2 = mt.clone(); m2.color.copy(nm.startsWith('Paint_Dark') ? cDk : nm.startsWith('Paint_Light') ? cLt : c1); cloned.set(mt, m2); }
+          return cloned.get(mt);
+        }
+        return mt;
+      };
+      o.material = Array.isArray(o.material) ? o.material.map(remap) : remap(o.material);
+    });
+  };
+  let kidRev = -1, seniorRev = -1;
+  const kidFig = i => {
+    const g = new THREE.Group(), mdl = getPropModel('ped_kid');
+    if (mdl) { tintPed(mdl, KCOLS[i % 4]); g.add(mdl); }
+    else { const b = new THREE.Mesh(bodyGeo, KC[i % 4]); b.position.y = 0.55; const h = new THREE.Mesh(headGeo, skin); h.position.y = 1.25; g.add(b, h); }
+    addRing(g); g.castShadow = true; scene.add(g); return g;
+  };
+  const SC = SCOLS.map(c => new THREE.MeshLambertMaterial({ color: c })), hair = new THREE.MeshLambertMaterial({ color: '#f0f0f0' }), cane = new THREE.MeshLambertMaterial({ color: '#5d4037' });
   const caneGeo = new THREE.CylinderGeometry(0.035, 0.035, 1.0, 5), seniorPool = [];
-  const seniorFig = i => { const g = new THREE.Group(); const b = new THREE.Mesh(bodyGeo, SC[i % 2]); b.scale.set(1.15, 1.45, 1.15); b.position.y = 0.75; const h = new THREE.Mesh(headGeo, skin); h.position.y = 1.72; const hr = new THREE.Mesh(headGeo, hair); hr.scale.set(1.08, 0.6, 1.08); hr.position.y = 1.84; const c = new THREE.Mesh(caneGeo, cane); c.position.set(0.45, 0.5, 0.15); c.rotation.z = 0.15; g.add(b, h, hr, c); addRing(g); scene.add(g); return g; };
+  const seniorFig = i => {
+    const g = new THREE.Group(), mdl = getPropModel('ped_senior');
+    if (mdl) { tintPed(mdl, SCOLS[i % 2]); g.add(mdl); }
+    else { const b = new THREE.Mesh(bodyGeo, SC[i % 2]); b.scale.set(1.15, 1.45, 1.15); b.position.y = 0.75; const h = new THREE.Mesh(headGeo, skin); h.position.y = 1.72; const hr = new THREE.Mesh(headGeo, hair); hr.scale.set(1.08, 0.6, 1.08); hr.position.y = 1.84; const c = new THREE.Mesh(caneGeo, cane); c.position.set(0.45, 0.5, 0.15); c.rotation.z = 0.15; g.add(b, h, hr, c); }
+    addRing(g); scene.add(g); return g;
+  };
   const warn = []; const warnSprite = () => { const s = textSprite('⚠️', { size: 64, bg: null, h: 1.5 }); scene.add(s); return s; };
 
   // Item-Boxen, Raketen, Fahrzeuge
   // Item-Boxen: Farbe je Item-Art (Würfel, Lichtsäule, Schild), großes Symbol-Schild immer zur Kamera gedreht
+  let boxRev = -1;
   const boxMeshes = new Map(), boxRes = new Map(), boxGeo = new THREE.BoxGeometry(2.2, 2.2, 2.2), boxEdges = new THREE.EdgesGeometry(boxGeo), beamGeo = new THREE.CylinderGeometry(0.45, 0.45, 16, 10, 1, true);
   const boxStyle = (icon, color) => {
     const k = icon + color;
@@ -872,12 +902,12 @@ export function createRenderer3D(canvas, world, course) {
       const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
       boxRes.set(k, {
         sign: new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true }),
-        cube: new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.55, transparent: true, opacity: 0.8 }),
+        cube: new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.65, roughness: 0.25, metalness: 0.15, transparent: true, opacity: 0.86 }),
         edge: new THREE.LineBasicMaterial({ color: '#ffffff' }),
         beam: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })
       });
       const r = boxRes.get(k);       // Vorschau-Variante: 1 s vor dem Wiedererscheinen blass
-      r.ghost = { sign: new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true, opacity: 0.35 }), cube: new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 0.25, depthWrite: false }) };
+      r.ghost = { sign: new THREE.SpriteMaterial({ map: t, depthWrite: false, transparent: true, opacity: 0.35 }), cube: new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.25, depthWrite: false }) };
     }
     return boxRes.get(k);
   };
@@ -911,11 +941,30 @@ export function createRenderer3D(canvas, world, course) {
   // Rauch hinter Raketen
   const puffGeo = new THREE.SphereGeometry(0.45, 8, 6), puffs = [];
   const puff = (x, z) => { let p = puffs.find(q => !q.visible); if (!p) { if (puffs.length > 160) return; p = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: '#dddddd', transparent: true, depthWrite: false })); puffs.push(p); scene.add(p); } p.visible = true; p.userData.age = 0; p.position.set(x, 1.0, z); };
-  // Drift-Bremsspuren (Ringpuffer ohne Allokation im Rennen)
+  // Drift-Bremsspuren & Funken (Ringpuffer ohne Allokation im Rennen)
   const skidGeo = new THREE.PlaneGeometry(0.95, 0.32); skidGeo.rotateX(-Math.PI / 2);
   const skidMat = new THREE.MeshBasicMaterial({ color: '#1b1d22', transparent: true, opacity: 0.4, depthWrite: false });
   const skidPool = Array.from({ length: 90 }, () => { const m = new THREE.Mesh(skidGeo, skidMat); m.visible = false; m.renderOrder = 2; scene.add(m); return m; });
   let skidIdx = 0, skidStampAt = 0;
+  const sparkGeo = new THREE.BoxGeometry(0.08, 0.06, 0.28);
+  const sparkMatGold = new THREE.MeshBasicMaterial({ color: '#ffae2b', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const sparkMatCyan = new THREE.MeshBasicMaterial({ color: '#44e5ff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const sparkPool = Array.from({ length: 48 }, () => { const m = new THREE.Mesh(sparkGeo, sparkMatGold); m.visible = false; m.renderOrder = 3; scene.add(m); return m; });
+  let sparkIdx = 0;
+  const spawnSpark = (x, y, z, vx, vy, vz, cyan = false) => {
+    const m = sparkPool[sparkIdx]; sparkIdx = (sparkIdx + 1) % sparkPool.length;
+    m.material = cyan ? sparkMatCyan : sparkMatGold;
+    m.visible = true; m.position.set(x, y, z); m.scale.setScalar(1);
+    m.userData.vx = vx; m.userData.vy = vy; m.userData.vz = vz; m.userData.age = 0;
+    m.rotation.set(0, Math.atan2(vx, vz), 0);
+  };
+  // 3D-Regen (ein einziger LineSegments-Drawcall)
+  const RAIN_N = 360, rainPos = new Float32Array(RAIN_N * 6);
+  const rainDrops = Array.from({ length: RAIN_N }, (_, i) => ({ x: (hash(i, 41) - 0.5) * 44, y: hash(i, 42) * 22, z: (hash(i, 43) - 0.5) * 44, sp: 24 + hash(i, 44) * 10 }));
+  const rainGeo = new THREE.BufferGeometry(), rainAttr = new THREE.BufferAttribute(rainPos, 3);
+  rainGeo.setAttribute('position', rainAttr);
+  const rainLines = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: '#c8e0f8', transparent: true, opacity: 0.48, depthWrite: false }));
+  rainLines.frustumCulled = false; rainLines.visible = false; rainLines.renderOrder = 3; scene.add(rainLines);
   const mine = new THREE.Group(); {               // eigenes Fahrzeug: gelber Leuchtring + „DU“
     const ring = new THREE.Mesh(new THREE.RingGeometry(2.7, 3.0, 40), new THREE.MeshBasicMaterial({ color: '#ffeb3b', transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.16; mine.add(ring);
@@ -966,7 +1015,7 @@ export function createRenderer3D(canvas, world, course) {
     if (!view) adapt();
     resize();
     const now = performance.now(), dt = Math.min(0.1, (now - lastT) / 1000), t = now / 1000; lastT = now;
-    const L = LV[Q.lvl]; if (view) { scene.fog.near = 1e4; scene.fog.far = 2e4; camera.far = 4000; } else { scene.fog.near = L.far * 0.5; scene.fog.far = L.far; camera.far = L.far + 20; }   // Übersicht/Tafel: kein Nebel
+    const L = LV[Q.lvl]; if (view) { scene.fog.near = 1e4; scene.fog.far = 2e4; camera.far = 4000; } else { const rf = weatherName === 'rain' ? 0.85 : 1; scene.fog.near = L.far * 0.5 * rf; scene.fog.far = L.far * rf; camera.far = L.far + 20; }   // Übersicht/Tafel: kein Nebel
     st.treeGrp.visible = L.trees; lampGrp.visible = L.trees; gl.shadowMap.enabled = L.shadows; sun.castShadow = L.shadows;
     if (st.grp.parent !== scene) scene.add(st.grp);
     const me = session.viewCar || session.me, race = session.race;
@@ -1056,8 +1105,11 @@ export function createRenderer3D(canvas, world, course) {
     if (chicLamps.length) lampMat.color.set(Math.floor(now / 350) % 2 ? '#ffb300' : '#5a3d00');   // Warnleuchten blinken
     // Kurvenpfeile: leicht wippend, ganz nah ausblenden (sonst fährt man „durch“ den Pfeil)
     for (const a of curveArrows) { const d = camera.position.distanceTo(a.m.position); a.m.visible = !view; a.m.material.opacity = Math.max(0, Math.min(1, (d - 7) / 10)); a.m.position.y = 5.2 + Math.sin(t * 2.5 + a.x) * 0.2; }
-    // Schulkinder
-    { const clk = race?.time || 0; let n = 0, ns = 0, w = 0;
+    // Schulkinder & Senioren
+    { const kr = modelRev('ped_kid'), sr = modelRev('ped_senior');
+      if (kr !== kidRev) { for (const f of kidPool) scene.remove(f); kidPool.length = 0; kidRev = kr; }
+      if (sr !== seniorRev) { for (const f of seniorPool) scene.remove(f); seniorPool.length = 0; seniorRev = sr; }
+      const clk = race?.time || 0; let n = 0, ns = 0, w = 0;
       if (clk > KID.startAfter) for (const sp of course.places?.spots || []) {
         for (const k of kidsAt(sp, clk)) {
           const f = k.senior ? (seniorPool[ns] || (seniorPool[ns] = seniorFig(ns))) : (kidPool[n] || (kidPool[n] = kidFig(n))); if (k.senior) ns++; else n++;
@@ -1070,19 +1122,27 @@ export function createRenderer3D(canvas, world, course) {
       for (let i = w; i < warn.length; i++) warn[i].visible = false;
     }
     // Item-Boxen
+    { const br = modelRev('item_box');
+      if (br !== boxRev) { for (const m0 of boxMeshes.values()) scene.remove(m0, m0.userData.beam, m0.userData.sign); boxMeshes.clear(); boxRev = br; } }
     if (session.boxes) for (const b of session.boxes) {
       if (b.type === 'catchup' && !session.cu) { const m0 = boxMeshes.get(b.id); if (m0) m0.visible = m0.userData.sign.visible = m0.userData.beam.visible = false; continue; }   // Katapult sehen nur die Letzten
       let m = boxMeshes.get(b.id);
       if (!m) {
         const st = boxStyle(b.icon || ITEMS[b.type]?.icon || '?', ITEMS[b.type]?.color || '#ffc400');
-        m = new THREE.Mesh(boxGeo, st.cube); m.add(new THREE.LineSegments(boxEdges, st.edge));
+        const mdl = getPropModel('item_box');
+        if (mdl) { m = mdl; const core = mdl.getObjectByName('Core'); if (core) { core.material = st.cube; m.userData.core = core; } }
+        else { m = new THREE.Mesh(boxGeo, st.cube); m.add(new THREE.LineSegments(boxEdges, st.edge)); }
         m.userData.beam = new THREE.Mesh(beamGeo, st.beam); m.userData.sign = new THREE.Sprite(st.sign); m.userData.sign.renderOrder = 4;
         boxMeshes.set(b.id, m); scene.add(m, m.userData.beam, m.userData.sign);
       }
       const ghost = session.taken.has(b.id) && !!session.soon?.has(b.id), vis = !session.taken.has(b.id) || ghost;
       m.visible = m.userData.sign.visible = vis; m.userData.beam.visible = vis && !ghost;
       if (!vis) continue;
-      if (m.userData.ghost !== ghost) { const st = boxStyle(b.icon || ITEMS[b.type]?.icon || '?', ITEMS[b.type]?.color || '#ffc400'); m.material = ghost ? st.ghost.cube : st.cube; m.userData.sign.material = ghost ? st.ghost.sign : st.sign; m.userData.ghost = ghost; }
+      if (m.userData.ghost !== ghost) {
+        const st = boxStyle(b.icon || ITEMS[b.type]?.icon || '?', ITEMS[b.type]?.color || '#ffc400');
+        if (m.userData.core) m.userData.core.material = ghost ? st.ghost.cube : st.cube; else m.material = ghost ? st.ghost.cube : st.cube;
+        m.userData.sign.material = ghost ? st.ghost.sign : st.sign; m.userData.ghost = ghost;
+      }
       const bob = Math.sin(t * 3 + b.id) * 0.25;
       m.position.set(b.x, 1.7 + bob, b.y); m.rotation.set(0.4, t * 1.5 + b.id, 0.3);
       m.userData.beam.position.set(b.x, 8, b.y);         // Lichtsäule in Item-Farbe: schon von weitem zu sehen
@@ -1163,13 +1223,47 @@ export function createRenderer3D(canvas, world, course) {
 
     updateFans(t, !view && race && race.phase !== 'lobby');
     if (me?.drift && Math.random() < 0.6) puff(me.x - Math.cos(me.heading) * 2.1, me.y - Math.sin(me.heading) * 2.1);   // Reifenqualm beim Driften
-    if (Q.lvl < 2 && !view && me && (me.surf ?? 0) < 2 && (me.drift || (me.slip || 0) > 3.5) && Math.hypot(me.vx || 0, me.vy || 0) > 4 && now - skidStampAt > 45) {
-      skidStampAt = now;
-      const fx = Math.cos(me.heading), fz = Math.sin(me.heading), nx = -fz, nz = fx;
-      for (const side of [-0.78, 0.78]) {
-        const sm = skidPool[skidIdx]; skidIdx = (skidIdx + 1) % skidPool.length;
-        sm.visible = true; sm.position.set(me.x - fx * 1.25 + nx * side, 0.035, me.y - fz * 1.25 + nz * side); sm.rotation.set(0, -me.heading, 0);
+    if (Q.lvl < 2 && !view && me && (me.surf ?? 0) < 2) {
+      const spNow = Math.hypot(me.vx || 0, me.vy || 0), fx = Math.cos(me.heading), fz = Math.sin(me.heading), nx = -fz, nz = fx;
+      if ((me.drift || (me.slip || 0) > 3.5) && spNow > 4 && now - skidStampAt > 45) {
+        skidStampAt = now;
+        for (const side of [-0.78, 0.78]) {
+          const sm = skidPool[skidIdx]; skidIdx = (skidIdx + 1) % skidPool.length;
+          sm.visible = true; sm.position.set(me.x - fx * 1.25 + nx * side, 0.035, me.y - fz * 1.25 + nz * side); sm.rotation.set(0, -me.heading, 0);
+        }
       }
+      if (me.drift && spNow > 6) {
+        for (const side of [-0.78, 0.78]) {
+          spawnSpark(me.x - fx * 1.45 + nx * side, 0.22, me.y - fz * 1.45 + nz * side, -fx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3, 2.2 + Math.random() * 2.5, -fz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3, false);
+        }
+      }
+      if ((me.boostT > 0 || (me.flags & 2)) && spNow > 2) {
+        spawnSpark(me.x - fx * 2.2, 0.55, me.y - fz * 2.2, -fx * (7 + Math.random() * 5) + (Math.random() - 0.5) * 2.5, 1.2 + Math.random() * 2.0, -fz * (7 + Math.random() * 5) + (Math.random() - 0.5) * 2.5, true);
+      }
+    }
+    for (const spk of sparkPool) {
+      if (!spk.visible) continue;
+      spk.userData.age += dt;
+      if (spk.userData.age > 0.30 || spk.position.y < 0.04) { spk.visible = false; continue; }
+      spk.position.x += spk.userData.vx * dt; spk.position.y += spk.userData.vy * dt; spk.position.z += spk.userData.vz * dt;
+      spk.userData.vy -= 14 * dt;
+      spk.scale.setScalar(Math.max(0.15, 1 - spk.userData.age / 0.30));
+    }
+    rainLines.visible = weatherName === 'rain' && !view;
+    if (rainLines.visible) {
+      const nDraw = Q.lvl >= 2 ? (RAIN_N >> 1) : RAIN_N;
+      rainGeo.setDrawRange(0, nDraw * 2);
+      const rcx = camera.position.x, rcz = camera.position.z;
+      for (let i = 0; i < nDraw; i++) {
+        const d = rainDrops[i];
+        d.y -= d.sp * dt; d.x += 3.5 * dt;
+        if (d.y < 0) d.y += 22;
+        if (d.x > 22) d.x -= 44;
+        const k = i * 6, px = rcx + d.x, py = d.y, pz = rcz + d.z;
+        rainPos[k] = px; rainPos[k + 1] = py; rainPos[k + 2] = pz;
+        rainPos[k + 3] = px - 0.14; rainPos[k + 4] = py + 0.95; rainPos[k + 5] = pz - 0.04;
+      }
+      rainAttr.needsUpdate = true;
     }
     if (warmLvl !== Q.lvl) warmUp();
     gl.render(scene, camera);
@@ -1187,7 +1281,7 @@ export function createRenderer3D(canvas, world, course) {
       puff(0, 0);
       const shown = [];
       const show = o => { if (o && !o.visible) { o.visible = true; shown.push(o); } };
-      [...kidPool, ...seniorPool, ...warn, ...rocketPool, ...bananaPool, ...puffs, skidPool[0]].forEach(show);
+      [...kidPool, ...seniorPool, ...warn, ...rocketPool, ...bananaPool, ...puffs, skidPool[0], sparkPool[0]].forEach(show);
       for (const o of cars.values()) [o.flame, o.shield, o.star, o.stars, o.label].forEach(show);
       for (const m of boxMeshes.values()) { show(m); show(m.userData.beam); show(m.userData.sign); }
       gl.compile(scene, camera);
@@ -1216,7 +1310,7 @@ export function createRenderer3D(canvas, world, course) {
     scene.background.set(curTheme.sky);
     scene.fog.color.set(curTheme.fog);
     sun.color.set(curTheme.sunCol);
-    sun.intensity = curTheme.sunI;
+    sun.intensity = curTheme.sunI * (weatherName === 'rain' ? 0.72 : 1);
     hemi.color.set(curTheme.hemiSky);
     hemi.groundColor.set(curTheme.hemiGnd);
     hemi.intensity = curTheme.hemiI;
@@ -1225,6 +1319,17 @@ export function createRenderer3D(canvas, world, course) {
     if (lampBulbMat) lampBulbMat.color.set(curTheme.bulb);
     if (lampGlows) { lampGlows.visible = curTheme.lampOp > 0; lampGlows.material.opacity = curTheme.lampOp; }
   }
-  const reset = () => { cam.init = false; cam.posInit = false; cam.yaw = undefined; shake = 0; prevHits = 0; prevStun = false; for (const m of skidPool) m.visible = false; };
-  return { render, reset, setTheme, is3d: true, toggleDebug: () => false, cam, screenToWorld, worldToScreen, angle: () => cam.a || 0 };
+  function setWeather(name) {
+    const next = name === 'rain' ? 'rain' : 'clear';
+    weatherName = next;
+    const wet = next === 'rain';
+    for (const m of st.asphMats || []) {
+      m.roughness = wet ? 0.22 : 0.86;
+      m.metalness = wet ? 0.36 : 0.04;
+      m.needsUpdate = true;
+    }
+    sun.intensity = curTheme.sunI * (wet ? 0.72 : 1);
+  }
+  const reset = () => { cam.init = false; cam.posInit = false; cam.yaw = undefined; shake = 0; prevHits = 0; prevStun = false; for (const m of skidPool) m.visible = false; for (const m of sparkPool) m.visible = false; };
+  return { render, reset, setTheme, setWeather, is3d: true, toggleDebug: () => false, cam, screenToWorld, worldToScreen, angle: () => cam.a || 0 };
 }
