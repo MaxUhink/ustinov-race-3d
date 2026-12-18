@@ -182,6 +182,27 @@ function facadeTex(kind) {
 }
 const PLASTER = ['#f4efe6', '#efe6d2', '#e9e2d6', '#f2e6c9', '#ddd8d0', '#f6f2ea'].map(c => new THREE.Color(c));
 const BRICKC = ['#9c5a45', '#a8735c', '#b0603f', '#d6c08e', '#c8ad7a', '#cdb88f', '#a99886'].map(c => new THREE.Color(c));
+function makeFlagCloth(w, h, segX, segY, mat) {
+  const geo = new THREE.PlaneGeometry(w, h, segX, segY);
+  geo.translate(w / 2, 0, 0);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.userData.basePos = new Float32Array(geo.attributes.position.array);
+  mesh.userData.fw = w;
+  return mesh;
+}
+function waveFlag(mesh, t, speed = 5.5, amp = 0.24, phase = 0) {
+  const pos = mesh.geometry?.attributes?.position, base = mesh.userData?.basePos, fw = mesh.userData?.fw || 1;
+  if (!pos || !base) return;
+  const arr = pos.array;
+  for (let i = 0; i < arr.length; i += 3) {
+    const bx = base[i], by = base[i + 1], bz = base[i + 2], u = bx / fw;
+    const w = Math.sin(u * 4.8 - t * speed + phase + by * 1.1);
+    arr[i + 1] = by + w * u * amp * 0.16;
+    arr[i + 2] = bz + w * (u * amp);
+  }
+  pos.needsUpdate = true;
+}
+
 // OSM-Gebäude 1343556260 = Neubau der Peter-Ustinov-Gesamtschule an der Falkenstraße (seit 2026, noch nicht in den LoD2-Daten).
 // Aussehen nach Foto der AG: 3 Geschosse, Flachdach, graubeiger Klinker, dunkles Vordach mit weißer Schrift, buntes Logo rechts oben.
 const NEUBAU_ID = 1343556260;
@@ -193,14 +214,93 @@ function addNeubauFront(world, grp, pts) {
     const ux = (q[0] - a[0]) / L, uz = (q[1] - a[1]) / L, mx = (a[0] + q[0]) / 2, mz = (a[1] + q[1]) / 2;
     for (const sg of [1, -1]) { const nx = -uz * sg, nz = ux * sg, d = world.roadDist(mx + nx * 6, mz + nz * 6, 60); if (!best || d < best.d) best = { d, a, q, L, ux, uz, nx, nz }; }
   }
-  if (!best) return;
+  if (!best) return { glowMats: [], flags: [] };
   // Kante von West nach Ost ausrichten (wer davor steht und nach Süden schaut, hat Osten links)
   let { a, q, L, ux, uz, nx, nz } = best; if (ux < 0) { [a, q] = [q, a]; ux = -ux; uz = -uz; }
   const at = (f, out, y) => new THREE.Vector3(a[0] + ux * L * f + nx * out, y, a[1] + uz * L * f + nz * out), yaw = Math.atan2(nx, nz);
-  // Vordach: 0,27–0,60 der Länge ab West, 2,6 m tief, Unterkante 3,1 m
+
+  const darkMetal = new THREE.MeshStandardMaterial({ color: '#2b2f33', roughness: 0.45, metalness: 0.35 });
+  const schoolGlowMat = new THREE.MeshStandardMaterial({ color: '#405d76', emissive: '#ffcb72', emissiveIntensity: 0, roughness: 0.14, metalness: 0.52 });
+  const schoolLedMat = new THREE.MeshStandardMaterial({ color: '#fff3d6', emissive: '#ffd584', emissiveIntensity: 0.15, roughness: 0.4 });
+  schoolLedMat.userData.isLed = true;
+  const glowMats = [schoolGlowMat, schoolLedMat], flags = [];
+
+  // Dach-Attika (umlaufendes dunkles Gesims auf allen Neubau-Kanten)
+  for (let i = 0; i < pts.length; i++) {
+    const p0 = pts[i], p1 = pts[(i + 1) % pts.length], segL = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    if (segL < 1) continue;
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(segL + 0.3, 0.65, 0.42), darkMetal);
+    beam.position.set((p0[0] + p1[0]) / 2, 11.325, (p0[1] + p1[1]) / 2);
+    beam.rotation.y = -Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
+    grp.add(beam);
+  }
+
+  // Vordach: 0,27–0,60 der Länge ab West, 2,6 m tief, Unterkante 3,1 m + 4 Stahlstützen + LED-Band
   const f0 = 0.27, f1 = 0.60, cl = L * (f1 - f0), c = at((f0 + f1) / 2, 1.3, 3.45);
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(cl, 0.7, 2.6), new THREE.MeshLambertMaterial({ color: '#2b2f33' }));
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(cl, 0.7, 2.6), darkMetal);
   roof.position.copy(c); roof.rotation.y = yaw; grp.add(roof);
+  const colGeo = new THREE.CylinderGeometry(0.14, 0.14, 3.15, 8);
+  for (const fc of [f0 + 0.015, f0 + (f1 - f0) * 0.35, f0 + (f1 - f0) * 0.65, f1 - 0.015]) {
+    const col = new THREE.Mesh(colGeo, darkMetal); col.position.copy(at(fc, 2.35, 1.575)); grp.add(col);
+  }
+  const led = new THREE.Mesh(new THREE.BoxGeometry(cl, 0.08, 0.14), schoolLedMat);
+  led.position.copy(at((f0 + f1) / 2, 2.45, 3.06)); led.rotation.y = yaw; grp.add(led);
+
+  // Eingangs-Glasfront im Erdgeschoss unter dem Vordach + Treppenhaus-Glasfassade darüber + Klassenraum-Fensterbänder
+  const foyer = new THREE.Mesh(new THREE.BoxGeometry(cl * 0.94, 3.05, 0.12), schoolGlowMat);
+  foyer.position.copy(at((f0 + f1) / 2, 0.12, 1.55)); foyer.rotation.y = yaw; grp.add(foyer);
+  for (const fm of [f0 + 0.01, (f0 + f1) / 2, f1 - 0.01]) {
+    const mul = new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.1, 0.2), darkMetal);
+    mul.position.copy(at(fm, 0.14, 1.55)); mul.rotation.y = yaw; grp.add(mul);
+  }
+  const stairW = L * 0.13;
+  const stair = new THREE.Mesh(new THREE.BoxGeometry(stairW, 6.7, 0.14), schoolGlowMat);
+  stair.position.copy(at(0.495, 0.14, 7.25)); stair.rotation.y = yaw; grp.add(stair);
+  for (const sf of [0.43, 0.56]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 6.8, 0.24), darkMetal);
+    post.position.copy(at(sf, 0.16, 7.25)); post.rotation.y = yaw; grp.add(post);
+  }
+  for (const [ra, rb] of [[0.05, 0.24], [0.74, 0.95]]) {
+    const rw = L * (rb - ra);
+    for (const ry of [4.65, 7.65]) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(rw, 1.3, 0.08), schoolGlowMat);
+      rib.position.copy(at((ra + rb) / 2, 0.07, ry)); rib.rotation.y = yaw; grp.add(rib);
+    }
+  }
+
+  // 6-farbige PUG-Fassadenlamellen rechts neben dem Treppenhaus
+  const PUG_FINS = ['#e94e1b', '#2a9fd6', '#f4b400', '#8bb83a', '#b4318e', '#0097a7'];
+  const finGeo = new THREE.BoxGeometry(0.36, 6.4, 0.55);
+  for (let i = 0; i < PUG_FINS.length; i++) {
+    const fin = new THREE.Mesh(finGeo, new THREE.MeshLambertMaterial({ color: PUG_FINS[i] }));
+    fin.position.copy(at(0.61 + i * 0.022, 0.28, 7.1)); fin.rotation.y = yaw; grp.add(fin);
+  }
+
+  // Dach-Oberlicht und Photovoltaik-Anlage auf dem Haupttrakt
+  const skyFrame = new THREE.Mesh(new THREE.BoxGeometry(13.8, 1.38, 5.1), darkMetal);
+  skyFrame.position.copy(at(0.45, -7.2, 11.6)); skyFrame.rotation.y = yaw; grp.add(skyFrame);
+  const skyGlass = new THREE.Mesh(new THREE.BoxGeometry(13.3, 1.32, 4.6), schoolGlowMat);
+  skyGlass.position.copy(at(0.45, -7.2, 11.72)); skyGlass.rotation.y = yaw; grp.add(skyGlass);
+  const solarMat = new THREE.MeshStandardMaterial({ color: '#1a2d50', roughness: 0.22, metalness: 0.55 });
+  const solarGeo = new THREE.BoxGeometry(3.2, 0.08, 1.9);
+  for (const fx of [0.15, 0.22, 0.29, 0.68, 0.75, 0.82]) for (const fo of [-5.5, -9.5]) {
+    const pv = new THREE.Mesh(solarGeo, solarMat);
+    pv.position.copy(at(fx, fo, 11.45)); pv.rotation.set(0.34, yaw, 0, 'YXZ'); grp.add(pv);
+  }
+
+  // 3 bunte PUG-Fahnenmasten auf dem Schulvorplatz (sicher abseits der Straße)
+  const poleMat = new THREE.MeshStandardMaterial({ color: '#cfd6de', roughness: 0.35, metalness: 0.7 });
+  const mastGeo = new THREE.CylinderGeometry(0.06, 0.09, 7.4, 8);
+  const flagCols = ['#e94e1b', '#2a9fd6', '#f4b400'];
+  for (let i = 0; i < 3; i++) {
+    const fg = new THREE.Group();
+    fg.position.copy(at(0.14 + i * 0.04, 4.0, 0)); fg.rotation.y = yaw;
+    const mast = new THREE.Mesh(mastGeo, poleMat); mast.position.y = 3.7; fg.add(mast);
+    const cloth = makeFlagCloth(2.2, 1.25, 8, 4, new THREE.MeshLambertMaterial({ color: flagCols[i], side: THREE.DoubleSide }));
+    cloth.position.set(0, 6.45, 0); cloth.rotation.y = 0.25;
+    fg.add(cloth); flags.push(cloth); grp.add(fg);
+  }
+
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 64; const g = cv.getContext('2d');
   g.fillStyle = '#2b2f33'; g.fillRect(0, 0, 1024, 64); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.textAlign = 'center';
   g.font = 'bold 40px system-ui, Arial'; const w1 = g.measureText('PETER-USTINOV-').width; g.font = '40px system-ui, Arial'; const w2 = g.measureText('GESAMTSCHULE').width;
@@ -221,6 +321,7 @@ function addNeubauFront(world, grp, pts) {
   const m = new THREE.MeshBasicMaterial({ transparent: true }); const lg = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m);
   lg.position.copy(at(0.34, 0.08, 8.4)); lg.rotation.y = yaw; lg.visible = false; grp.add(lg);
   const img = new Image(); img.onload = () => { const t = new THREE.Texture(img); t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; m.map = t; m.needsUpdate = true; lg.scale.set(2.8, 2.8 * img.naturalHeight / img.naturalWidth, 1); lg.visible = true; }; img.src = 'assets/pug-logo.png';
+  return { glowMats, flags };
 }
 // Kamera-Stufen (Faktoren für Abstand, Höhe, Blick nach vorn): −2 Vogelperspektive … +1 nah; +2 = Ich-Perspektive (eigener Zweig)
 const ZOOM3D = { '-2': { d: 2.5, h: 6.5, l: 2.6 }, '-1': { d: 1.6, h: 2.6, l: 1.6 }, 0: { d: 1, h: 1, l: 1 }, 1: { d: 0.66, h: 0.78, l: 0.8 } };
@@ -385,7 +486,7 @@ function buildStatic(world) {
   grp.add(win.mesh(new THREE.MeshStandardMaterial({ color: '#35495e', roughness: 0.10, metalness: 0.35, side: THREE.DoubleSide })));
 
   // Neubau an der Falkenstraße (2026, Foto der AG): dunkles Vordach mit Schriftzug, PUG-Logo an der Fassade
-  if (neubau) addNeubauFront(world, grp, neubau.pts);
+  const schoolInfo = neubau ? addNeubauFront(world, grp, neubau.pts) : { glowMats: [], flags: [] };
   // Schullogo groß auf dem Schulhof
   if (world.mainSchoolCenter) {
     const img = new Image(); img.src = 'assets/pug-logo.png';
@@ -420,7 +521,7 @@ function buildStatic(world) {
     crowns.computeBoundingSphere(); treeGrp.add(crowns); if (trunks) { trunks.computeBoundingSphere(); treeGrp.add(trunks); }
   }
 
-  const st = { grp, treeGrp, asphMats, center: [cx, cz], size };
+  const st = { grp, treeGrp, asphMats, schoolGlowMats: schoolInfo.glowMats, schoolFlags: schoolInfo.flags, center: [cx, cz], size };
   STATIC.set(world.map, st);
   return st;
 }
@@ -626,12 +727,14 @@ export function createRenderer3D(canvas, world, course) {
     for (const m of [body, head, arms]) { m.frustumCulled = false; m.castShadow = true; scene.add(m); }
     return { body, head, arms, m4: new THREE.Matrix4(), q: new THREE.Quaternion(), e: new THREE.Euler(), p: new THREE.Vector3(), sc: new THREE.Vector3(1, 1, 1) };
   })() : null;
-  function updateFans(t, cheer) {
+  function updateFans(t, cheer, boost = 0) {
     if (!fanObj) return;
     const { body, head, arms, m4, q, e, p, sc } = fanObj;
     if (camera.position.distanceTo(p.set(fans[0].x, 0, fans[0].y)) > 260) return;      // weit weg: nicht animieren
     fans.forEach((f, i) => {
-      const j = cheer ? Math.abs(Math.sin(t * (5 + (i % 3)) + i)) * 0.35 : 0, wave = cheer ? Math.sin(t * 8 + i) * 0.4 : 0;
+      const ph = i * 0.35;
+      const j = cheer ? Math.abs(Math.sin(t * (5 + (i % 3)) + ph)) * (0.35 + boost * 0.45) : 0;
+      const wave = cheer ? Math.sin(t * (8 + boost * 7) + ph) * (0.4 + boost * 0.35) : 0;
       q.setFromEuler(e.set(0, -f.face, 0));
       const h0 = f.h || 0;
       body.setMatrixAt(i, m4.compose(p.set(f.x, h0 + 0.45 + j, f.y), q, sc));
@@ -779,12 +882,13 @@ export function createRenderer3D(canvas, world, course) {
   // Start/Ziel: Schachbrett am Boden + Torbogen mit Banner (Blender arch.glb oder Fallback)
   const g0 = course.gates[0];
   let archWrap = null, archRev = -1;
+  const archFlags = [];
   function syncStartArch() {
     if (!g0 || !archWrap) return;
     const rev = modelRev('arch');
     if (rev === archRev) return;
     archRev = rev;
-    for (const ch of [...archWrap.children]) if (!ch.userData.ban) archWrap.remove(ch);
+    for (const ch of [...archWrap.children]) if (!ch.userData.ban && !ch.userData.flag) archWrap.remove(ch);
     const mdl = getPropModel('arch');
     if (mdl) {
       for (const ch of mdl.children) {
@@ -809,6 +913,27 @@ export function createRenderer3D(canvas, world, course) {
     trk.add(cb.mesh(flatMat('#111', 6), true), cw.mesh(flatMat('#fff', 6), true));
     archWrap = new THREE.Group();
     const ban = textSprite('🏁 START / ZIEL 🏁', { size: 64, bg: 'rgba(20,20,20,.85)', h: 1.6 }); ban.position.set(0, 6.65, 0); ban.userData.ban = true; archWrap.add(ban);
+    {
+      const fcv = document.createElement('canvas'); fcv.width = 128; fcv.height = 80; const fg = fcv.getContext('2d');
+      for (let ix = 0; ix < 8; ix++) for (let iy = 0; iy < 5; iy++) {
+        fg.fillStyle = (ix + iy) % 2 ? '#141414' : '#f7f7f7';
+        fg.fillRect(ix * 16, iy * 16, 16, 16);
+      }
+      const ftex = new THREE.CanvasTexture(fcv); ftex.colorSpace = THREE.SRGBColorSpace; ftex.anisotropy = 4;
+      const fmat = new THREE.MeshLambertMaterial({ map: ftex, side: THREE.DoubleSide });
+      const poleM = new THREE.MeshStandardMaterial({ color: '#d8dee6', roughness: 0.35, metalness: 0.7 });
+      const poleG = new THREE.CylinderGeometry(0.05, 0.08, 3.2, 8);
+      for (const s of [-1, 1]) {
+        const pg = new THREE.Group();
+        pg.userData.flag = true;
+        pg.position.set(0, 6.0, s * (g0.hw + 1.5));
+        pg.rotation.x = s * 0.32;
+        const p = new THREE.Mesh(poleG, poleM); p.position.y = 1.6; pg.add(p);
+        const cloth = makeFlagCloth(2.3, 1.4, 10, 4, fmat);
+        cloth.position.set(0, 2.45, 0); cloth.rotation.y = s < 0 ? 0.35 : -0.35;
+        pg.add(cloth); archFlags.push(cloth); archWrap.add(pg);
+      }
+    }
     archWrap.position.set(g0.x, 0, g0.y); archWrap.rotation.y = -Math.atan2(g0.ty, g0.tx); trk.add(archWrap);
     syncStartArch();
   }
@@ -941,11 +1066,46 @@ export function createRenderer3D(canvas, world, course) {
   // Rauch hinter Raketen
   const puffGeo = new THREE.SphereGeometry(0.45, 8, 6), puffs = [];
   const puff = (x, z) => { let p = puffs.find(q => !q.visible); if (!p) { if (puffs.length > 160) return; p = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({ color: '#dddddd', transparent: true, depthWrite: false })); puffs.push(p); scene.add(p); } p.visible = true; p.userData.age = 0; p.position.set(x, 1.0, z); };
-  // Drift-Bremsspuren & Funken (Ringpuffer ohne Allokation im Rennen)
-  const skidGeo = new THREE.PlaneGeometry(0.95, 0.32); skidGeo.rotateX(-Math.PI / 2);
-  const skidMat = new THREE.MeshBasicMaterial({ color: '#1b1d22', transparent: true, opacity: 0.4, depthWrite: false });
-  const skidPool = Array.from({ length: 90 }, () => { const m = new THREE.Mesh(skidGeo, skidMat); m.visible = false; m.renderOrder = 2; scene.add(m); return m; });
-  let skidIdx = 0, skidStampAt = 0;
+  // Drift-Bremsspuren (kontinuierliches InstancedMesh-Band) & Funken (Ringpuffer ohne Allokation im Rennen)
+  const SKID_MAX = 320;
+  const skidGeo = new THREE.PlaneGeometry(1, 0.28); skidGeo.rotateX(-Math.PI / 2);
+  const skidMat = new THREE.MeshBasicMaterial({ color: '#121418', transparent: true, opacity: 0.52, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 });
+  const skidMesh = new THREE.InstancedMesh(skidGeo, skidMat, SKID_MAX);
+  skidMesh.frustumCulled = false; skidMesh.renderOrder = 2;
+  const skidM4 = new THREE.Matrix4(), skidZero = new THREE.Matrix4().makeScale(0, 0, 0), skidQ = new THREE.Quaternion(), skidEuler = new THREE.Euler(), skidPos = new THREE.Vector3(), skidSc = new THREE.Vector3(1, 1, 1);
+  for (let i = 0; i < SKID_MAX; i++) skidMesh.setMatrixAt(i, skidZero);
+  skidMesh.instanceMatrix.needsUpdate = true;
+  scene.add(skidMesh);
+  let skidIdx = 0; const skidAnchors = new Map();
+  const stampSkidSeg = (x0, z0, x1, z1) => {
+    const dx = x1 - x0, dz = z1 - z0, dist = Math.hypot(dx, dz);
+    if (dist < 0.05) return;
+    skidQ.setFromEuler(skidEuler.set(0, -Math.atan2(dz, dx), 0));
+    skidSc.set(dist + 0.08, 1, 1);
+    skidM4.compose(skidPos.set((x0 + x1) * 0.5, 0.118, (z0 + z1) * 0.5), skidQ, skidSc);
+    skidMesh.setMatrixAt(skidIdx, skidM4);
+    skidIdx = (skidIdx + 1) % SKID_MAX;
+    skidMesh.instanceMatrix.needsUpdate = true;
+  };
+  // 3D-Konfetti bei Rundenwechsel & Zieleinlauf am Start-/Zielbogen
+  const confGeo = new THREE.PlaneGeometry(0.24, 0.14);
+  const confMats = ['#ffd54f', '#e53935', '#1e88e5', '#43a047', '#8e24aa', '#ff8f00'].map(c => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }));
+  const confettiPool = Array.from({ length: 64 }, (_, i) => { const m = new THREE.Mesh(confGeo, confMats[i % confMats.length]); m.visible = false; m.renderOrder = 5; scene.add(m); return m; });
+  let cheerBoost = 0, prevLap = 0, prevFin = false;
+  const spawnConfetti = gate => {
+    if (!gate) return;
+    for (let i = 0; i < confettiPool.length; i++) {
+      const m = confettiPool[i], s = i % 2 ? 1 : -1;
+      const sx = gate.x + (-gate.ty) * s * (gate.hw + 1.4), sz = gate.y + gate.tx * s * (gate.hw + 1.4);
+      m.visible = true; m.position.set(sx + (Math.random() - 0.5) * 0.8, 5.4 + Math.random() * 0.9, sz + (Math.random() - 0.5) * 0.8);
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      m.userData.vx = -gate.ty * -s * (2 + Math.random() * 5) + (Math.random() - 0.5) * 4;
+      m.userData.vy = 2.8 + Math.random() * 4.2;
+      m.userData.vz = gate.tx * -s * (2 + Math.random() * 5) + (Math.random() - 0.5) * 4;
+      m.userData.rx = (Math.random() - 0.5) * 14; m.userData.ry = (Math.random() - 0.5) * 14; m.userData.rz = (Math.random() - 0.5) * 14;
+      m.userData.age = 0;
+    }
+  };
   const sparkGeo = new THREE.BoxGeometry(0.08, 0.06, 0.28);
   const sparkMatGold = new THREE.MeshBasicMaterial({ color: '#ffae2b', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const sparkMatCyan = new THREE.MeshBasicMaterial({ color: '#44e5ff', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
@@ -1221,24 +1381,58 @@ export function createRenderer3D(canvas, world, course) {
     for (const s of floatNames) { const d = camera.position.distanceTo(s.position), k = Math.max(1, Math.min(3, d / 60)); s.visible = d > 14 && d < 210 && !view; s.scale.set(s.userData.sx * k, s.userData.sy * k, 1); s.material.opacity = d < 30 ? 0.3 : 0.75; }
     if (schoolSign) { const d = camera.position.distanceTo(schoolSign.position), k = Math.max(1, Math.min(2.6, d / 120)); schoolSign.visible = d > 25 && d < 420; schoolSign.scale.set(44 * k, 11 * k, 1); schoolSign.material.opacity = d < 60 ? 0.35 : 1; }
 
-    updateFans(t, !view && race && race.phase !== 'lobby');
-    if (me?.drift && Math.random() < 0.6) puff(me.x - Math.cos(me.heading) * 2.1, me.y - Math.sin(me.heading) * 2.1);   // Reifenqualm beim Driften
-    if (Q.lvl < 2 && !view && me && (me.surf ?? 0) < 2) {
-      const spNow = Math.hypot(me.vx || 0, me.vy || 0), fx = Math.cos(me.heading), fz = Math.sin(me.heading), nx = -fz, nz = fx;
-      if ((me.drift || (me.slip || 0) > 3.5) && spNow > 4 && now - skidStampAt > 45) {
-        skidStampAt = now;
-        for (const side of [-0.78, 0.78]) {
-          const sm = skidPool[skidIdx]; skidIdx = (skidIdx + 1) % skidPool.length;
-          sm.visible = true; sm.position.set(me.x - fx * 1.25 + nx * side, 0.035, me.y - fz * 1.25 + nz * side); sm.rotation.set(0, -me.heading, 0);
+    if (race?.phase === 'running' && me) {
+      if (me.lap > prevLap || (me.finished && !prevFin)) { cheerBoost = 1.0; if (g0 && !view) spawnConfetti(g0); }
+      prevLap = me.lap || 0; prevFin = !!me.finished;
+      if (g0 && Math.hypot(me.x - g0.x, me.y - g0.y) < 35 && Math.hypot(me.vx || 0, me.vy || 0) > 4) cheerBoost = Math.max(cheerBoost, 0.55);
+    } else if (race?.phase === 'countdown') { prevLap = 0; prevFin = false; cheerBoost = 0; }
+    cheerBoost = Math.max(0, cheerBoost - dt / 3.5);
+    if (!view) {
+      for (let i = 0; i < archFlags.length; i++) waveFlag(archFlags[i], t, 5.5 + cheerBoost * 4.5, 0.24 + cheerBoost * 0.16, i * 1.4);
+      for (let i = 0; i < (st.schoolFlags?.length || 0); i++) waveFlag(st.schoolFlags[i], t, 4.6, 0.2, i * 1.1);
+    }
+    for (const cm of confettiPool) {
+      if (!cm.visible) continue;
+      cm.userData.age += dt;
+      if (cm.userData.age > 3.4 || cm.position.y < 0.08) { cm.visible = false; continue; }
+      cm.position.x += cm.userData.vx * dt; cm.position.y += cm.userData.vy * dt; cm.position.z += cm.userData.vz * dt;
+      cm.userData.vx *= Math.exp(-dt * 0.9); cm.userData.vz *= Math.exp(-dt * 0.9); cm.userData.vy -= 4.5 * dt;
+      cm.rotation.x += cm.userData.rx * dt; cm.rotation.y += cm.userData.ry * dt; cm.rotation.z += cm.userData.rz * dt;
+    }
+
+    updateFans(t, !view && race && race.phase !== 'lobby', cheerBoost);
+    if (Q.lvl < 2 && !view) {
+      for (const c of race.cars.values()) {
+        if ((c.flags & 128) || c.benched) { skidAnchors.delete(c.id); continue; }
+        const sp = Math.hypot(c.vx || 0, c.vy || 0);
+        if (c.drift && sp > 6 && Math.random() < 0.5) puff(c.x - Math.cos(c.heading) * 2.1, c.y - Math.sin(c.heading) * 2.1);
+        if (camera.position.distanceToSquared(v3.set(c.x, 0, c.y)) > 75 * 75) { skidAnchors.delete(c.id); continue; }
+        const fx = Math.cos(c.heading), fz = Math.sin(c.heading), nx = -fz, nz = fx;
+        const latV = Math.abs(-(c.vx || 0) * fz + (c.vy || 0) * fx), onPaved = (c.surf ?? 0) < 2;
+        const skidding = onPaved && sp > 4.5 && (c.drift || (c.slip || 0) > 2.4 || latV > 2.4 || (c.braking && sp > 7));
+        if (!skidding) { skidAnchors.delete(c.id); continue; }
+        const lx = c.x - fx * 1.25 - nx * 0.76, lz = c.y - fz * 1.25 - nz * 0.76;
+        const rx = c.x - fx * 1.25 + nx * 0.76, rz = c.y - fz * 1.25 + nz * 0.76;
+        const prev = skidAnchors.get(c.id);
+        const dl = prev ? Math.hypot(lx - prev.lx, lz - prev.lz) : 99;
+        if (prev && dl > 0.25 && dl < 4.0) {
+          stampSkidSeg(prev.lx, prev.lz, lx, lz);
+          stampSkidSeg(prev.rx, prev.rz, rx, rz);
+          prev.lx = lx; prev.lz = lz; prev.rx = rx; prev.rz = rz;
+        } else if (!prev || dl >= 4.0) {
+          skidAnchors.set(c.id, { lx, lz, rx, rz });
         }
       }
-      if (me.drift && spNow > 6) {
-        for (const side of [-0.78, 0.78]) {
-          spawnSpark(me.x - fx * 1.45 + nx * side, 0.22, me.y - fz * 1.45 + nz * side, -fx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3, 2.2 + Math.random() * 2.5, -fz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3, false);
+      if (me && (me.surf ?? 0) < 2) {
+        const spNow = Math.hypot(me.vx || 0, me.vy || 0), fx = Math.cos(me.heading), fz = Math.sin(me.heading), nx = -fz, nz = fx;
+        if (me.drift && spNow > 6) {
+          for (const side of [-0.78, 0.78]) {
+            spawnSpark(me.x - fx * 1.45 + nx * side, 0.22, me.y - fz * 1.45 + nz * side, -fx * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3, 2.2 + Math.random() * 2.5, -fz * (5 + Math.random() * 4) + (Math.random() - 0.5) * 3, false);
+          }
         }
-      }
-      if ((me.boostT > 0 || (me.flags & 2)) && spNow > 2) {
-        spawnSpark(me.x - fx * 2.2, 0.55, me.y - fz * 2.2, -fx * (7 + Math.random() * 5) + (Math.random() - 0.5) * 2.5, 1.2 + Math.random() * 2.0, -fz * (7 + Math.random() * 5) + (Math.random() - 0.5) * 2.5, true);
+        if ((me.boostT > 0 || (me.flags & 2)) && spNow > 2) {
+          spawnSpark(me.x - fx * 2.2, 0.55, me.y - fz * 2.2, -fx * (7 + Math.random() * 5) + (Math.random() - 0.5) * 2.5, 1.2 + Math.random() * 2.0, -fz * (7 + Math.random() * 5) + (Math.random() - 0.5) * 2.5, true);
+        }
       }
     }
     for (const spk of sparkPool) {
@@ -1281,7 +1475,7 @@ export function createRenderer3D(canvas, world, course) {
       puff(0, 0);
       const shown = [];
       const show = o => { if (o && !o.visible) { o.visible = true; shown.push(o); } };
-      [...kidPool, ...seniorPool, ...warn, ...rocketPool, ...bananaPool, ...puffs, skidPool[0], sparkPool[0]].forEach(show);
+      [...kidPool, ...seniorPool, ...warn, ...rocketPool, ...bananaPool, ...puffs, confettiPool[0], sparkPool[0]].forEach(show);
       for (const o of cars.values()) [o.flame, o.shield, o.star, o.stars, o.label].forEach(show);
       for (const m of boxMeshes.values()) { show(m); show(m.userData.beam); show(m.userData.sign); }
       gl.compile(scene, camera);
@@ -1318,6 +1512,7 @@ export function createRenderer3D(canvas, world, course) {
     headBeamMat.opacity = curTheme.beamOp;
     if (lampBulbMat) lampBulbMat.color.set(curTheme.bulb);
     if (lampGlows) { lampGlows.visible = curTheme.lampOp > 0; lampGlows.material.opacity = curTheme.lampOp; }
+    for (const m of st.schoolGlowMats || []) m.emissiveIntensity = next === 'night' ? 0.95 : next === 'sunset' ? 0.55 : (m.userData.isLed ? 0.15 : 0);
   }
   function setWeather(name) {
     const next = name === 'rain' ? 'rain' : 'clear';
@@ -1330,6 +1525,6 @@ export function createRenderer3D(canvas, world, course) {
     }
     sun.intensity = curTheme.sunI * (wet ? 0.72 : 1);
   }
-  const reset = () => { cam.init = false; cam.posInit = false; cam.yaw = undefined; shake = 0; prevHits = 0; prevStun = false; for (const m of skidPool) m.visible = false; for (const m of sparkPool) m.visible = false; };
+  const reset = () => { cam.init = false; cam.posInit = false; cam.yaw = undefined; shake = 0; prevHits = 0; prevStun = false; cheerBoost = 0; prevLap = 0; prevFin = false; skidAnchors.clear(); skidIdx = 0; for (let i = 0; i < SKID_MAX; i++) skidMesh.setMatrixAt(i, skidZero); skidMesh.instanceMatrix.needsUpdate = true; for (const m of confettiPool) m.visible = false; for (const m of sparkPool) m.visible = false; };
   return { render, reset, setTheme, setWeather, is3d: true, toggleDebug: () => false, cam, screenToWorld, worldToScreen, angle: () => cam.a || 0 };
 }
