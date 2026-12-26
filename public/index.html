@@ -196,7 +196,7 @@
     <label class="chk"><input type="checkbox" id="rot1" checked> Karte dreht sich mit dem Fahrzeug</label>
     <label class="chk"><input type="checkbox" id="g2d1"> Einfache 2D-Ansicht (für langsame Geräte)</label>
     <button id="joinBtn" class="btn" disabled>Verbinde …</button>
-    <a id="soloLink" href="?solo" class="btn grey" style="display:block;text-align:center;text-decoration:none;margin-top:8px">🤖 Solo gegen KI fahren</a>
+    <button id="soloLink" type="button" class="btn grey" style="margin-top:8px">🤖 Solo gegen KI fahren</button>
     <p id="joinErr" class="err"></p>
   </div>
   <div id="waitBox" class="hidden">
@@ -220,6 +220,24 @@
 <div id="keysPanel" class="panel hidden" style="z-index:60;background:rgba(10,18,28,.9)"><div class="card" style="max-height:92vh;overflow:auto">
   <h1>⌨️ Tasten belegen</h1><p class="muted">Auf eine Aktion tippen, dann die neue Taste drücken. Esc bricht ab. Deine Wahl wird in diesem Browser gespeichert.</p>
   <div id="keysList"></div><div class="row" style="margin-top:10px"><button id="keysReset" class="btn grey small" style="margin:0">Standard</button><button id="keysDone" class="btn small" style="margin:0">Fertig</button></div></div></div>
+<div id="soloPanel" class="panel hidden" style="z-index:55"><div class="card" style="max-height:94vh;overflow:auto">
+  <h1>🤖 Solo-Rennen</h1>
+  <p class="muted">Wähle Strecke, Wetter, Tageszeit und KI-Gegner – Name, Farbe und Fahrzeug aus der Lobby werden übernommen.</p>
+  <div class="row">
+    <div><h2>Strecke</h2><select id="sCourse"></select></div>
+    <div><h2>Runden</h2><input id="sLaps" type="number" min="1" max="10" value="3"></div>
+  </div>
+  <div class="row">
+    <div><h2>KI-Gegner</h2><select id="sBots"><option value="5" selected>5 KI-Gegner</option><option value="3">3 KI-Gegner</option><option value="7">7 KI-Gegner</option><option value="0">0 (Zeitfahren allein)</option></select></div>
+    <div><h2>Tageszeit / Licht</h2><select id="sTime"><option value="day" selected>☀️ Sonnig</option><option value="sunset">🌅 Sonnenuntergang</option><option value="night">🌙 Nacht (Scheinwerfer)</option></select></div>
+  </div>
+  <div class="row">
+    <div><h2>Wetter</h2><select id="sWeather"><option value="clear" selected>🌤️ Trocken</option><option value="rain">🌧️ Regen (nasse Straße)</option></select></div>
+  </div>
+  <div id="sRecBox" style="margin-top:14px"></div>
+  <button id="sStartBtn" class="btn">🏁 Solo-Rennen starten</button>
+  <button id="sCloseBtn" type="button" class="btn grey">← Zurück</button>
+</div></div>
 <div id="podium" class="panel hidden"></div>
 <button id="snd" class="sndbtn" style="position:fixed;left:calc(50% - 34px);transform:translateX(-50%);top:8px;z-index:25;font-size:22px;padding:4px 10px;border-radius:12px;border:0;background:rgba(0,0,0,.55);color:#fff;cursor:pointer">🔊</button>
 <button id="zoomOut" title="Ansicht weiter weg" aria-label="Ansicht weiter weg" class="sndbtn zbtn" style="left:calc(50% + 14px)">－</button>

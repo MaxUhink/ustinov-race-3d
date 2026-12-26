@@ -1,6 +1,6 @@
 import { buildWorld } from '../shared/world.mjs';
 import { buildCourse } from '../shared/course.mjs';
-import { courseConfig } from '../shared/config.mjs';
+import { COURSES, courseConfig } from '../shared/config.mjs';
 import { LocalSession, NetSession, PracticeSession } from './session.mjs';
 import { buildArena } from '../shared/arena.mjs';
 import { createInput, aimToInput, isTouch , askTiltPermission, ACTIONS, keyOf, setKey, resetKeys, keyLabel } from './input.mjs';
@@ -24,14 +24,17 @@ import { createAudio } from './audio.mjs';
 import { KINDS, drawVehicle } from './vehicles.mjs';
 import { GREETINGS, MOTTOS } from './ustinov.mjs';
 import { ITEMS, placeBoxes } from '../shared/items.mjs';
+import { loadRecords, recordLap, recordFinish, clearRecords } from './records.mjs';
 const audio = createAudio();
 
 const $ = id => document.getElementById(id);
 const fail = msg => { const e = $('err'); e.textContent = msg; e.classList.remove('hidden'); };
-const solo = new URLSearchParams(location.search).has('solo');
+const qs0 = new URLSearchParams(location.search);
+const soloMenu = qs0.get('solo') === 'menu';
+const solo = qs0.has('solo') && !soloMenu;
 const FALLBACK_COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#00acc1', '#1e88e5', '#8e24aa', '#ec407a', '#6d4c41', '#eceff1', '#212121', '#7cb342'];
 
-const state = { world: null, course: null, source: '', renderer: null, drawMini: null, session: null, readInput: null, podium: null, running: false, last: 0, courseCache: new Map(), myId: null };
+const state = { world: null, course: null, courseId: null, courseRec: null, source: '', renderer: null, drawMini: null, session: null, readInput: null, podium: null, running: false, last: 0, courseCache: new Map(), myId: null };
 
 async function boot() {
   const status = t => { $('center').style.fontSize = '28px'; $('center').textContent = t; $('center')._t = t; };
@@ -119,7 +122,21 @@ function sounds(race, car) {
   if (race.phase === 'countdown') { const n = Math.ceil(race.countdown); if (n !== snd.cd && n >= 1 && n <= 3) audio.countdown(); snd.cd = n; }
   if (race.phase === 'running' && snd.ph !== 'running') audio.go();
   snd.ph = race.phase;
-  if (car.finished && !snd.fin) audio.finish(); else if (car.lap > snd.lap && !car.finished) audio.lap();
+  const newLap = !car.finished && car.lap > snd.lap;
+  const newFin = !!car.finished && !snd.fin;
+  if (newFin) audio.finish(); else if (newLap) audio.lap();
+  if ((newLap || newFin) && state.courseId && !state.course?.arena) {
+    const lastLap = car.lapTimes?.length ? car.lapTimes[car.lapTimes.length - 1] : car.best;
+    if (Number.isFinite(lastLap) && lastLap > 1) {
+      const r = recordLap(state.courseId, lastLap, car.kind || 'auto');
+      state.courseRec = r.best;
+      if (r.isNew) {
+        if (r.prev !== null) bigMsg(`🏆 Neuer Streckenrekord: ${fmt(r.best)} (−${(r.prev - r.best).toFixed(1)} s)!`, 3200);
+        else toast(`🏆 Erster Streckenrekord: ${fmt(r.best)}`);
+      }
+    }
+    if (newFin) recordFinish(state.courseId, car.finished.place === 1);
+  }
   snd.fin = !!car.finished; snd.lap = car.lap;
 }
 let toastT = null;
@@ -263,7 +280,7 @@ function tickGame(dt) {
   document.body.classList.toggle('done', done);
   if (solo && done && s.bots?.length && !s._podiumShown) {
     s._podiumShown = true; audio.stopDrive(); audio.playMusic();
-    state.podium = showPodium($('podium'), s.results(), s.localId, '<button id="soloAgain" class="btn">🔄 Nochmal fahren</button><a href="./" class="btn grey" style="display:block;text-align:center;text-decoration:none;margin-top:8px">🏠 Zur Lobby</a>', () => audio.reveal());
+    state.podium = showPodium($('podium'), s.results(), s.localId, '<button id="soloAgain" class="btn">🔄 Nochmal fahren</button><a href="?solo=menu" class="btn grey" style="display:block;text-align:center;text-decoration:none;margin-top:8px">⚙️ Strecke / Wetter ändern</a><a href="./" class="btn grey" style="display:block;text-align:center;text-decoration:none;margin-top:8px">🏠 Zur Lobby</a>', () => audio.reveal());
     document.getElementById('soloAgain')?.addEventListener('click', () => location.reload());
   }
   let inp = state.readInput();
@@ -290,7 +307,7 @@ function tickGame(dt) {
   const relayLine = !rl || car.finished ? '' : rl.bench ? `<div class="bal up">⏳ ${String(race.cars.get(rl.drv)?.name || '?').replace(/[<>&]/g, '')} fährt für euer Team. ${rl.next !== undefined ? `Du übernimmst Teil ${rl.next + 1} an Checkpoint ${rl.at === 0 ? 'Start/Ziel' : rl.at}.` : 'Dein Teil ist geschafft – feuere dein Team an!'}</div>` : `<div class="bal up">🏃 Du fährst Teil ${rl.leg + 1} von ${rl.K}</div>`;
   setHTML($('hud'), rank +
     `<div>Runde ${car.finished ? race.laps : lapNow} / ${race.laps}<small>Checkpoint ${car.next === 0 ? course.gates.length : car.next} / ${course.gates.length}</small></div>` +
-    `<div>Zeit ${fmt(car.finished ? car.finished.time : t)}<small>Beste Runde ${fmt(car.best)}</small></div>` +
+    `<div>Zeit ${fmt(car.finished ? car.finished.time : t)}<small>Beste Runde ${fmt(car.best)}${state.courseRec ? ` · 🏆 ${fmt(state.courseRec)}` : ''}</small></div>` +
     `<div>${Math.round(Math.abs(car.speed) * 3.6)} km/h<small>${['Straße', 'Gehweg: etwas langsamer', 'Grünstreifen: langsamer', '⚠ Wiese: sehr langsam'][car.surf ?? (car.onRoad ? 0 : 3)]}</small></div>` +
     relayLine + (s.limit != null && !car.finished ? `<div class="bal down">⏱️ Rennende in ${s.limit} s</div>` : '') +
     (s.hunt ? (s.hunt === s.localId ? '<div class="bal down">⚠️ Du bist weit vorn – alle jagen dich!</div>' : '<div class="bal up">🎯 Weit enteilt! Jede Box gibt jetzt eine Spitzen-Rakete</div>') : '') +
@@ -315,6 +332,7 @@ function startSolo() {
   const qs = new URLSearchParams(location.search);
   const courseId = qs.get('course') || 'lang';
   const course = courseById(courseId); course.id ||= courseId;   // z. B. ?solo&course=kurven
+  state.courseId = courseId; state.courseRec = loadRecords()[courseId]?.bestLap ?? null;
   const qlaps = parseInt(qs.get('laps'), 10); if (qlaps >= 1 && qlaps <= 20) course.laps = qlaps;
   const rawBots = qs.get('bots');
   const botCount = rawBots === null ? 5 : Math.max(0, Math.min(7, parseInt(rawBots, 10) || 0));
@@ -340,8 +358,52 @@ function rotateTexts() {
   setInterval(() => { j = (j + 1) % MOTTOS.length; show(m, MOTTOS[j]); }, 5000);
   setInterval(() => { i = (i + 1) % GREETINGS.length; show(q, GREETINGS[i]); }, 9000);
 }
+function setupSoloMenu() {
+  const escH = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  $('sCourse').innerHTML = COURSES.map(c => `<option value="${c.id}">${escH(c.label)}</option>`).join('');
+  try {
+    const saved = JSON.parse(localStorage.getItem('ur-solo-cfg') || '{}');
+    if (saved.course && COURSES.some(c => c.id === saved.course)) $('sCourse').value = saved.course;
+    if (saved.laps >= 1 && saved.laps <= 10) $('sLaps').value = String(saved.laps);
+    if (saved.bots !== undefined && $('sBots').querySelector(`option[value="${saved.bots}"]`)) $('sBots').value = String(saved.bots);
+    if (saved.time && $('sTime').querySelector(`option[value="${saved.time}"]`)) $('sTime').value = saved.time;
+    if (saved.weather && $('sWeather').querySelector(`option[value="${saved.weather}"]`)) $('sWeather').value = saved.weather;
+  } catch {}
+  const renderSoloRecords = () => {
+    const rec = loadRecords(), sel = $('sCourse').value;
+    const any = COURSES.some(c => rec[c.id]?.bestLap != null || (rec[c.id]?.races || 0) > 0);
+    const rows = COURSES.map(c => {
+      const r = rec[c.id];
+      return `<tr class="${sel === c.id ? 'me' : ''}"><td>${escH(c.label)}</td><td><b>${fmt(r?.bestLap)}</b></td><td>${r?.races ? `${r.wins || 0} / ${r.races}` : '–'}</td></tr>`;
+    }).join('');
+    $('sRecBox').innerHTML = `<h2>🏆 Deine Streckenrekorde</h2><table class="board"><tr><th>Strecke</th><th>Bestrunde</th><th>Siege / Rennen</th></tr>${rows}</table>` +
+      (any ? '<button id="sRecReset" type="button" class="btn small grey" style="margin-top:8px">Bestzeiten löschen</button>' : '');
+    $('sRecReset')?.addEventListener('click', () => { clearRecords(); renderSoloRecords(); });
+  };
+  $('soloLink').onclick = () => {
+    const n = $('nameIn').value.trim(); if (n) localStorage.setItem('ur-name', n);
+    renderSoloRecords(); $('soloPanel').classList.remove('hidden');
+  };
+  $('sCourse').onchange = renderSoloRecords;
+  $('sCloseBtn').onclick = () => {
+    $('soloPanel').classList.add('hidden');
+    if (new URLSearchParams(location.search).get('solo') === 'menu') history.replaceState(null, '', './');
+  };
+  $('sStartBtn').onclick = () => {
+    const c = $('sCourse').value || 'lang';
+    const laps = Math.max(1, Math.min(10, parseInt($('sLaps').value, 10) || 3));
+    const bots = Math.max(0, Math.min(7, parseInt($('sBots').value, 10) || 0));
+    const time = $('sTime').value || 'day';
+    const weather = $('sWeather').value || 'clear';
+    try { localStorage.setItem('ur-solo-cfg', JSON.stringify({ course: c, laps, bots, time, weather })); } catch {}
+    location.href = `./?solo&course=${encodeURIComponent(c)}&laps=${laps}&bots=${bots}&time=${encodeURIComponent(time)}&weather=${encodeURIComponent(weather)}`;
+  };
+  if (soloMenu) { renderSoloRecords(); $('soloPanel').classList.remove('hidden'); }
+}
+
 function startOnline() {
   rotateTexts();
+  setupSoloMenu();
   const lobby = $('lobby'); lobby.classList.remove('hidden');
   let myKind = localStorage.getItem('ur-kind') || 'auto'; if (!KINDS[myKind]) myKind = 'auto';
   let swapOn = localStorage.getItem('ur-swap') === '1'; document.body.classList.toggle('swap', swapOn);
@@ -480,6 +542,8 @@ function startOnline() {
     const mode = m.mode || 'race';
     let course; try { course = mode === 'race' ? courseById(m.course, m.obstacles || 'mittel') : arenaById(mode); } catch (e) { return fail('Strecke konnte nicht gebaut werden: ' + e.message); }
     course.itemLevel = m.items || 'mittel';
+    state.courseId = mode === 'race' ? m.course : null;
+    state.courseRec = state.courseId ? (loadRecords()[state.courseId]?.bestLap ?? null) : null;
     if (m.sig !== `${course.gates.length}:${Math.round(course.route.length)}:${course.barriers.length}:${placeBoxes(course, course.world, course.itemLevel).length}`) return fail('Die Kartendaten dieses Geräts passen nicht zum Server. Bitte Seite neu laden (Karte: ' + state.source + ').');
     setupGame(course); state.renderer.setTheme?.(m.timeOfDay || 'day'); state.renderer.setWeather?.(m.weather || 'clear'); lobby.classList.add('hidden'); state.readInput.reset?.();
     stopSandbox(false);
